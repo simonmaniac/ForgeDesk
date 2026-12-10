@@ -18,6 +18,7 @@ import { ProjectModal } from './components/ProjectModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { ThreadInspector } from './components/ThreadInspector';
+import { UsageModal } from './components/UsageModal';
 
 const STORAGE_SIDEBAR_W = 'forgedesk_sidebar_width';
 const STORAGE_INSPECTOR_W = 'forgedesk_inspector_width';
@@ -81,6 +82,7 @@ export function App() {
     mode: 'create' | 'edit';
   }>({ open: false, mode: 'create' });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
 
   // Persist widths and handle column drag-resizing
   useEffect(() => {
@@ -468,6 +470,7 @@ export function App() {
         }}
         onCreateProject={() => setProjectModal({ open: true, mode: 'create' })}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenUsage={() => setUsageOpen(true)}
         usage={usage}
         settings={settings}
         wsState={wsState}
@@ -593,6 +596,8 @@ export function App() {
           }}
         />
       )}
+
+      {usageOpen && <UsageModal usage={usage} onClose={() => setUsageOpen(false)} />}
     </div>
   );
 }

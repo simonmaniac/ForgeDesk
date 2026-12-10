@@ -105,6 +105,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export interface UsageLogRow {
+  id: string;
+  projectId: string;
+  projectName: string;
+  threadId: string | null;
+  threadTitle: string | null;
+  provider: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+  createdAt: string;
+}
+
 export const api = {
   getModels: (refresh = false) =>
     request<{ models: ModelDefinition[]; source: 'live' | 'fallback' }>(
@@ -122,6 +138,7 @@ export const api = {
       body: JSON.stringify(apiKey ? { apiKey } : {}),
     }),
   getUsage: () => request<UsageSummaryDto>('/api/usage'),
+  getUsageLogs: () => request<{ logs: UsageLogRow[] }>('/api/usage/logs'),
   validatePath: (path: string) =>
     request<PathValidationResult>('/api/fs/validate', {
       method: 'POST',

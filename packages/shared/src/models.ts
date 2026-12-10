@@ -114,10 +114,10 @@ export const CLAUDE_MODELS: ModelDefinition[] = [
     engine: 'claude',
     description: 'Opus 5.5 · Maximale Tiefe für Architektur & komplexe Refactors',
     source: 'fallback',
-    inputPerMillion: 5.0,
-    outputPerMillion: 25.0,
-    cacheReadPerMillion: 0.5,
-    cacheWritePerMillion: 6.25,
+    inputPerMillion: 4.0,
+    outputPerMillion: 20.0,
+    cacheReadPerMillion: 0.2,
+    cacheWritePerMillion: 5.0,
   },
   {
     id: 'claude-haiku-5-5',
@@ -164,6 +164,14 @@ export function inferPricingForModelId(modelId: string): Pick<
   'inputPerMillion' | 'outputPerMillion' | 'cacheReadPerMillion' | 'cacheWritePerMillion'
 > {
   const lower = modelId.toLowerCase();
+  if (lower.includes('opus-5')) {
+    return {
+      inputPerMillion: 4.0,
+      outputPerMillion: 20.0,
+      cacheReadPerMillion: 0.2,
+      cacheWritePerMillion: 5.0,
+    };
+  }
   if (lower.includes('opus')) {
     return {
       inputPerMillion: 5.0,

@@ -1,9 +1,25 @@
 import crypto from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import type { UsageSummaryDto } from '@forgedesk/shared';
 import type { AppDatabase } from '../db/index.js';
-import { projects, usageLogs } from '../db/schema.js';
+import { projects, threads, usageLogs } from '../db/schema.js';
 import type { SettingsService } from '../security/settings.js';
+
+export interface UsageLogRowDto {
+  id: string;
+  projectId: string;
+  projectName: string;
+  threadId: string | null;
+  threadTitle: string | null;
+  provider: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+  createdAt: string;
+}
 
 export interface UsageLogEntryInput {
   projectId: string;
@@ -110,5 +126,36 @@ export class CostTracker {
         }))
         .sort((a, b) => b.spentUsd - a.spentUsd),
     };
+  }
+
+  listRecentLogs(limit = 50): UsageLogRowDto[] {
+    const rows = this.db
+      .select({
+        id: usageLogs.id,
+        projectId: usageLogs.projectId,
+        projectName: projects.name,
+        threadId: usageLogs.threadId,
+        threadTitle: threads.title,
+        provider: usageLogs.provider,
+        model: usageLogs.model,
+        inputTokens: usageLogs.inputTokens,
+        outputTokens: usageLogs.outputTokens,
+        cacheReadTokens: usageLogs.cacheReadTokens,
+        cacheWriteTokens: usageLogs.cacheWriteTokens,
+        costUsd: usageLogs.costUsd,
+        createdAt: usageLogs.createdAt,
+      })
+      .from(usageLogs)
+      .innerJoin(projects, eq(usageLogs.projectId, projects.id))
+      .leftJoin(threads, eq(usageLogs.threadId, threads.id))
+      .orderBy(desc(usageLogs.createdAt))
+      .limit(limit)
+      .all();
+
+    return rows.map((r) => ({
+      ...r,
+      threadTitle: r.threadTitle ?? null,
+      costUsd: Number(r.costUsd.toFixed(6)),
+    }));
   }
 }

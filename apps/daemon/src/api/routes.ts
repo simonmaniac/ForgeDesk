@@ -111,6 +111,10 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
     return costTracker.getMonthlySummary();
   });
 
+  app.get('/api/usage/logs', async () => {
+    return { logs: costTracker.listRecentLogs(60) };
+  });
+
   app.post('/api/fs/validate', async (request, reply) => {
     const parsed = validatePathSchema.safeParse(request.body);
     if (!parsed.success) {

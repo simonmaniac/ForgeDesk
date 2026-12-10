@@ -23,6 +23,7 @@ interface SidebarProps {
   onSelectProject: (id: string) => void;
   onCreateProject: () => void;
   onOpenSettings: () => void;
+  onOpenUsage: () => void;
   usage: UsageSummaryDto | null;
   settings: SettingsStatusDto | null;
   wsState: WsConnectionState;
@@ -35,6 +36,7 @@ export function Sidebar({
   onSelectProject,
   onCreateProject,
   onOpenSettings,
+  onOpenUsage,
   usage,
   settings,
   wsState,
@@ -260,7 +262,12 @@ export function Sidebar({
 
       {/* Bottom Monthly Budget & Settings */}
       <div className="p-3 border-t border-white/[0.08] bg-[#151513] space-y-2.5">
-        <div className="p-2.5 rounded-lg bg-[#1d1c1a] border border-white/[0.07]">
+        <button
+          type="button"
+          onClick={onOpenUsage}
+          title="Klicken für detaillierte Token- & Turn-Aufschlüsselung"
+          className="w-full text-left p-2.5 rounded-lg bg-[#1d1c1a] hover:bg-[#242320] border border-white/[0.07] transition-colors cursor-pointer"
+        >
           <div className="flex items-center justify-between text-[11.5px]">
             <span className="font-medium text-[#d8d5ce]">Anthropic API</span>
             <span className="font-mono text-[#a8a49b]">{percentUsed.toFixed(1)} %</span>
@@ -284,14 +291,18 @@ export function Sidebar({
             />
           </div>
 
-          <div className="mt-2 flex items-center justify-between text-[10.5px] text-[#7c7870]">
+          <div className="mt-2 flex items-center justify-between text-[10.5px] text-[#7c7870] font-mono">
             <span>
               In {formatTokens(usage?.monthlyInputTokens ?? 0)} · Out{' '}
               {formatTokens(usage?.monthlyOutputTokens ?? 0)}
             </span>
             <span>Cache {usage?.cacheHitRate ?? 0}%</span>
           </div>
-        </div>
+          <div className="mt-0.5 flex items-center justify-between text-[10px] text-[#6d6962] font-mono">
+            <span>CW {formatTokens(usage?.monthlyCacheWriteTokens ?? 0)}</span>
+            <span>CR {formatTokens(usage?.monthlyCacheReadTokens ?? 0)} · Details</span>
+          </div>
+        </button>
 
         <button
           id="btn-open-settings"
