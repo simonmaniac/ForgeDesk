@@ -5,8 +5,6 @@ import {
   ArrowUpRight,
   Brain,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Edit3,
   Folder,
   FolderGit2,
@@ -21,7 +19,6 @@ import {
   Sparkles,
   Square,
   Trash2,
-  Wrench,
 } from 'lucide-react';
 import type {
   CoordinatorEventDto,
@@ -33,6 +30,7 @@ import type {
   SettingsStatusDto,
 } from '@forgedesk/shared';
 import { api } from '../api/client';
+import { ActivityGroup, groupEventsForDisplay } from './ActivityGroup';
 import { DecisionCard } from './DecisionCard';
 import { EffortSelector } from './EffortSelector';
 import { formatUsd, PERMISSION_PROFILE_META } from './format';
@@ -57,81 +55,6 @@ interface CenterPanelProps {
   onOpenContextTab: () => void;
   onOpenSettings: () => void;
   onCreateProject: () => void;
-}
-
-function CoordinatorToolPill({
-  event,
-  resultEvent,
-  running,
-}: {
-  event: CoordinatorEventDto;
-  resultEvent?: CoordinatorEventDto;
-  running: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const rawName = event.title || 'Tool';
-  const displayName = rawName.replace(/^mcp__forgedesk__/, '');
-  const isPending = !resultEvent && running;
-  const isError = Boolean(resultEvent?.metadata?.isError);
-
-  return (
-    <div className="rounded-lg bg-[#191816] border border-white/[0.07] overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="w-full px-3 py-1.5 flex items-center gap-2 text-left hover:bg-white/[0.03] cursor-pointer"
-      >
-        {open ? (
-          <ChevronDown className="w-3.5 h-3.5 text-[#7c7870] shrink-0" />
-        ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-[#7c7870] shrink-0" />
-        )}
-        <Wrench className="w-3 h-3 text-[#d97757] shrink-0" />
-        <span className="text-[11.5px] font-mono text-[#cfcbb8] flex-1 truncate">{displayName}</span>
-        {isPending ? (
-          <Loader2 className="w-3 h-3 text-[#d97757] animate-spin shrink-0" />
-        ) : resultEvent ? (
-          isError ? (
-            <AlertCircle className="w-3 h-3 text-[#d9655b] shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-3 h-3 text-[#5ea87d] shrink-0" />
-          )
-        ) : null}
-      </button>
-      {open && (
-        <div className="border-t border-white/[0.06] bg-[#131312] p-2.5 space-y-2 text-[11.5px] font-mono text-[#c5c1b8]">
-          <pre className="overflow-x-auto max-h-40 whitespace-pre-wrap break-all">{event.content}</pre>
-          {resultEvent && (
-            <pre className="pt-2 border-t border-white/[0.06] overflow-x-auto max-h-48 whitespace-pre-wrap break-words text-[#a8a49b]">
-              {resultEvent.content}
-            </pre>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function CollapsibleThinking({ content }: { content: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="rounded-lg bg-[#191816] border border-white/[0.06] overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-[11.5px] text-[#8f8b83] hover:text-[#eceae4] cursor-pointer"
-      >
-        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-        <Brain className="w-3.5 h-3.5" />
-        <span>Gedankengang ({content.length} Zeichen)</span>
-      </button>
-      {open && (
-        <div className="px-3 pb-2.5 pt-1 text-[12px] text-[#9b978e] whitespace-pre-wrap border-t border-white/[0.05] max-h-56 overflow-y-auto">
-          {content}
-        </div>
-      )}
-    </div>
-  );
 }
 
 export function CenterPanel({
@@ -172,30 +95,10 @@ export function CenterPanel({
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [coordinatorEvents.length, streamingText, streamingThinking]);
 
-  const pairedEvents = useMemo(() => {
-    const resultByToolId = new Map<string, CoordinatorEventDto>();
-    const consumedResultIds = new Set<string>();
-
-    for (const ev of coordinatorEvents) {
-      if (ev.type === 'tool_result' && typeof ev.metadata?.toolUseId === 'string') {
-        resultByToolId.set(ev.metadata.toolUseId, ev);
-      }
-    }
-
-    const items: Array<{ event: CoordinatorEventDto; toolResult?: CoordinatorEventDto }> = [];
-    for (const ev of coordinatorEvents) {
-      if (ev.type === 'tool_use' && typeof ev.metadata?.toolUseId === 'string') {
-        const res = resultByToolId.get(ev.metadata.toolUseId);
-        if (res) consumedResultIds.add(res.id);
-        items.push({ event: ev, toolResult: res });
-      } else if (ev.type === 'tool_result' && consumedResultIds.has(ev.id)) {
-        continue;
-      } else {
-        items.push({ event: ev });
-      }
-    }
-    return items;
-  }, [coordinatorEvents]);
+  const groupedBlocks = useMemo(
+    () => groupEventsForDisplay(coordinatorEvents),
+    [coordinatorEvents],
+  );
 
   if (!project) {
     return (
@@ -428,7 +331,7 @@ export function CenterPanel({
 
       {/* Coordinator Chat Stream */}
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5">
-        {pairedEvents.length === 0 && !streamingText && !streamingThinking ? (
+        {groupedBlocks.length === 0 && !streamingText && !streamingThinking ? (
           <div className="h-full flex items-center justify-center">
             <div className="max-w-md text-center space-y-3">
               <div className="w-10 h-10 mx-auto rounded-xl bg-[#d97757]/12 border border-[#d97757]/25 flex items-center justify-center text-[#d97757]">
@@ -464,7 +367,20 @@ export function CenterPanel({
           </div>
         ) : (
           <>
-            {pairedEvents.map(({ event, toolResult }) => {
+            {groupedBlocks.map((block, idx) => {
+              if (block.kind === 'activity') {
+                const isLast = idx === groupedBlocks.length - 1;
+                return (
+                  <ActivityGroup
+                    key={block.id}
+                    items={block.items}
+                    isActiveGroup={isRunning && isLast}
+                  />
+                );
+              }
+
+              const { event } = block;
+
               if (event.type === 'user_message') {
                 return (
                   <div key={event.id} className="flex justify-end">
@@ -474,21 +390,6 @@ export function CenterPanel({
                       </div>
                     </div>
                   </div>
-                );
-              }
-
-              if (event.type === 'thinking') {
-                return <CollapsibleThinking key={event.id} content={event.content} />;
-              }
-
-              if (event.type === 'tool_use') {
-                return (
-                  <CoordinatorToolPill
-                    key={event.id}
-                    event={event}
-                    resultEvent={toolResult}
-                    running={isRunning}
-                  />
                 );
               }
 
@@ -563,12 +464,7 @@ export function CenterPanel({
                 );
               }
 
-              return (
-                <div key={event.id} className="text-[11.5px] text-[#837f77] px-1">
-                  {event.title ? <strong className="text-[#a8a49b]">{event.title}: </strong> : null}
-                  {event.content}
-                </div>
-              );
+              return null;
             })}
 
             {streamingThinking && (

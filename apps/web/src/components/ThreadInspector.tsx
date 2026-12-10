@@ -4,8 +4,6 @@ import {
   BookOpen,
   Brain,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Clock,
   FileText,
   Folder,
@@ -23,7 +21,6 @@ import {
   Square,
   Terminal,
   Trash2,
-  Wrench,
 } from 'lucide-react';
 import {
   PERMISSION_PROFILES,
@@ -37,6 +34,7 @@ import {
   type ThreadEventDto,
 } from '@forgedesk/shared';
 import { api, type PathValidationResult } from '../api/client';
+import { ActivityGroup, groupEventsForDisplay } from './ActivityGroup';
 import { EffortSelector } from './EffortSelector';
 import { FolderPickerModal } from './FolderPickerModal';
 import {
@@ -62,118 +60,6 @@ interface ThreadInspectorProps {
   onSelectThread: (threadId: string) => void;
   onThreadDeleted: (threadId: string) => void;
   onProjectUpdated: (project: ProjectDto) => void;
-}
-
-function summarizeToolInput(toolName: string, rawContent: string): string {
-  try {
-    const parsed = JSON.parse(rawContent) as Record<string, unknown>;
-    if (typeof parsed.command === 'string') return parsed.command;
-    if (typeof parsed.file_path === 'string') return parsed.file_path;
-    if (typeof parsed.path === 'string') return parsed.path;
-    if (typeof parsed.pattern === 'string') return parsed.pattern;
-    if (typeof parsed.query === 'string') return parsed.query;
-    const keys = Object.keys(parsed);
-    if (keys.length === 0) return toolName;
-    const firstVal = parsed[keys[0]!];
-    return typeof firstVal === 'string' ? firstVal.slice(0, 90) : keys.join(', ');
-  } catch {
-    return rawContent.slice(0, 90);
-  }
-}
-
-function CollapsibleToolCard({
-  toolEvent,
-  resultEvent,
-  threadRunning,
-}: {
-  toolEvent: ThreadEventDto;
-  resultEvent?: ThreadEventDto;
-  threadRunning: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const toolName = toolEvent.title || 'Tool';
-  const summary = summarizeToolInput(toolName, toolEvent.content);
-  const isError = Boolean(resultEvent?.metadata?.isError);
-  const isPending = !resultEvent && threadRunning;
-
-  return (
-    <div className="rounded-lg bg-[#1a1917] border border-white/[0.08] overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="w-full px-3 py-2 flex items-center gap-2 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
-      >
-        {open ? (
-          <ChevronDown className="w-3.5 h-3.5 text-[#8a867e] shrink-0" />
-        ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-[#8a867e] shrink-0" />
-        )}
-        <Wrench className="w-3.5 h-3.5 text-[#d97757] shrink-0" />
-        <span className="text-[12px] font-semibold font-mono text-[#eceae4] shrink-0">
-          {toolName}
-        </span>
-        <span className="text-[11.5px] font-mono text-[#8f8b83] truncate flex-1">{summary}</span>
-        {isPending ? (
-          <Loader2 className="w-3.5 h-3.5 text-[#d97757] animate-spin shrink-0" />
-        ) : resultEvent ? (
-          isError ? (
-            <AlertCircle className="w-3.5 h-3.5 text-[#d9655b] shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-3.5 h-3.5 text-[#5ea87d] shrink-0" />
-          )
-        ) : null}
-      </button>
-
-      {open && (
-        <div className="border-t border-white/[0.07] divide-y divide-white/[0.06] bg-[#131312]">
-          <div className="p-2.5">
-            <div className="text-[10.5px] uppercase tracking-wider text-[#76726a] mb-1">
-              Parameter
-            </div>
-            <pre className="text-[11.5px] font-mono text-[#c5c1b8] overflow-x-auto max-h-48 whitespace-pre-wrap break-all">
-              {toolEvent.content}
-            </pre>
-          </div>
-          {resultEvent && (
-            <div className="p-2.5">
-              <div
-                className={`text-[10.5px] uppercase tracking-wider mb-1 ${
-                  isError ? 'text-[#e37d74]' : 'text-[#6bb88b]'
-                }`}
-              >
-                {isError ? 'Fehlerausgabe' : 'Ausgabe'}
-              </div>
-              <pre className="text-[11.5px] font-mono text-[#d4d0c7] overflow-x-auto max-h-64 whitespace-pre-wrap break-words">
-                {resultEvent.content}
-              </pre>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function CollapsibleThinking({ content }: { content: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="rounded-lg bg-[#191816] border border-white/[0.06] overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-[11.5px] text-[#9b978e] hover:text-[#eceae4] cursor-pointer"
-      >
-        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-        <Brain className="w-3.5 h-3.5 text-[#9b978e]" />
-        <span>Gedankengang ({content.length} Zeichen)</span>
-      </button>
-      {open && (
-        <div className="px-3 pb-2.5 pt-1 text-[12px] text-[#9b978e] whitespace-pre-wrap border-t border-white/[0.05] max-h-56 overflow-y-auto">
-          {content}
-        </div>
-      )}
-    </div>
-  );
 }
 
 export function ThreadInspector({
@@ -262,30 +148,7 @@ export function ThreadInspector({
     streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [events.length, streamingText, streamingThinking]);
 
-  const pairedStream = useMemo(() => {
-    const resultByToolId = new Map<string, ThreadEventDto>();
-    const consumedResultIds = new Set<string>();
-
-    for (const ev of events) {
-      if (ev.type === 'tool_result' && typeof ev.metadata?.toolUseId === 'string') {
-        resultByToolId.set(ev.metadata.toolUseId, ev);
-      }
-    }
-
-    const items: Array<{ event: ThreadEventDto; toolResult?: ThreadEventDto }> = [];
-    for (const ev of events) {
-      if (ev.type === 'tool_use' && typeof ev.metadata?.toolUseId === 'string') {
-        const res = resultByToolId.get(ev.metadata.toolUseId);
-        if (res) consumedResultIds.add(res.id);
-        items.push({ event: ev, toolResult: res });
-      } else if (ev.type === 'tool_result' && consumedResultIds.has(ev.id)) {
-        continue;
-      } else {
-        items.push({ event: ev });
-      }
-    }
-    return items;
-  }, [events]);
+  const groupedBlocks = useMemo(() => groupEventsForDisplay(events), [events]);
 
   const handleSteer = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -604,7 +467,20 @@ export function ThreadInspector({
 
               {/* Live Activity Stream */}
               <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-                {pairedStream.map(({ event, toolResult }) => {
+                {groupedBlocks.map((block, idx) => {
+                  if (block.kind === 'activity') {
+                    const isLast = idx === groupedBlocks.length - 1;
+                    return (
+                      <ActivityGroup
+                        key={block.id}
+                        items={block.items}
+                        isActiveGroup={selectedThread.status === 'running' && isLast}
+                      />
+                    );
+                  }
+
+                  const { event } = block;
+
                   if (event.type === 'user_message') {
                     return (
                       <div
@@ -618,32 +494,6 @@ export function ThreadInspector({
                         <div className="text-[13px] text-[#f2f0ea] whitespace-pre-wrap break-words">
                           {event.content}
                         </div>
-                      </div>
-                    );
-                  }
-
-                  if (event.type === 'thinking') {
-                    return <CollapsibleThinking key={event.id} content={event.content} />;
-                  }
-
-                  if (event.type === 'tool_use') {
-                    return (
-                      <CollapsibleToolCard
-                        key={event.id}
-                        toolEvent={event}
-                        resultEvent={toolResult}
-                        threadRunning={selectedThread.status === 'running'}
-                      />
-                    );
-                  }
-
-                  if (event.type === 'tool_result') {
-                    return (
-                      <div
-                        key={event.id}
-                        className="rounded-lg bg-[#131312] border border-white/[0.07] p-2.5 text-[11.5px] font-mono text-[#c5c1b8] whitespace-pre-wrap"
-                      >
-                        {event.content}
                       </div>
                     );
                   }
@@ -686,20 +536,7 @@ export function ThreadInspector({
                     );
                   }
 
-                  return (
-                    <div
-                      key={event.id}
-                      className="text-[11.5px] text-[#8a867e] flex items-center gap-2 px-1"
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#7c7870] shrink-0" />
-                      <span>
-                        {event.title ? (
-                          <strong className="text-[#b5b1a8]">{event.title}: </strong>
-                        ) : null}
-                        {event.content}
-                      </span>
-                    </div>
-                  );
+                  return null;
                 })}
 
                 {streamingThinking && (
