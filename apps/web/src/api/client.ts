@@ -24,6 +24,51 @@ export interface PathValidationResult {
   detectedRepoSlug: string | null;
 }
 
+export interface DirectoryEntry {
+  name: string;
+  path: string;
+  isGitRepo: boolean;
+}
+
+export interface BrowseDirectoryResult {
+  currentPath: string;
+  parentPath: string | null;
+  isRootList: boolean;
+  entries: DirectoryEntry[];
+  quickPaths: Array<{ label: string; path: string }>;
+}
+
+export interface PickFolderResult {
+  supported: boolean;
+  cancelled: boolean;
+  path: string | null;
+  error?: string;
+}
+
+export interface GitHubStatus {
+  ghInstalled: boolean;
+  authenticated: boolean;
+  username: string | null;
+  name: string | null;
+  error?: string;
+}
+
+export interface GitHubRepo {
+  name: string;
+  nameWithOwner: string;
+  description: string;
+  url: string;
+  isPrivate: boolean;
+  defaultBranch: string | null;
+  updatedAt: string;
+}
+
+export interface GitHubCloneResult {
+  repoSlug: string;
+  targetPath: string;
+  alreadyExisted: boolean;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -68,6 +113,25 @@ export const api = {
     request<PathValidationResult>('/api/fs/validate', {
       method: 'POST',
       body: JSON.stringify({ path }),
+    }),
+  browseDirectory: (dirPath?: string) =>
+    request<BrowseDirectoryResult>(
+      dirPath ? `/api/fs/browse?path=${encodeURIComponent(dirPath)}` : '/api/fs/browse',
+    ),
+  pickFolderNative: (initialDir?: string) =>
+    request<PickFolderResult>('/api/fs/pick-folder', {
+      method: 'POST',
+      body: JSON.stringify(initialDir ? { initialDir } : {}),
+    }),
+  getGitHubStatus: () => request<GitHubStatus>('/api/github/status'),
+  listGitHubRepos: (search?: string) =>
+    request<{ repos: GitHubRepo[] }>(
+      search ? `/api/github/repos?search=${encodeURIComponent(search)}` : '/api/github/repos',
+    ),
+  cloneGitHubRepo: (repoSlug: string, baseDir: string) =>
+    request<GitHubCloneResult>('/api/github/clone', {
+      method: 'POST',
+      body: JSON.stringify({ repoSlug, baseDir }),
     }),
 
   listProjects: () => request<{ projects: ProjectDto[] }>('/api/projects'),

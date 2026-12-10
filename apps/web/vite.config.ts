@@ -18,6 +18,16 @@ export default defineConfig({
         target: daemonTarget,
         ws: true,
         changeOrigin: true,
+        configure: (proxy) => {
+          proxy.on('error', (err) => {
+            const code = (err as NodeJS.ErrnoException).code;
+            // Ignore benign Windows browser-reload / startup-race socket aborts
+            if (code === 'ECONNABORTED' || code === 'ECONNRESET' || code === 'ECONNREFUSED') {
+              return;
+            }
+            console.error('[vite ws proxy]', err.message);
+          });
+        },
       },
     },
   },

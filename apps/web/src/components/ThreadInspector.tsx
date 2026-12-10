@@ -8,6 +8,9 @@ import {
   Clock,
   Folder,
   FolderGit2,
+  FolderOpen,
+  FolderSearch,
+  Github,
   Loader2,
   Plus,
   RefreshCw,
@@ -28,12 +31,14 @@ import {
   type ThreadEventDto,
 } from '@forgedesk/shared';
 import { api, type PathValidationResult } from '../api/client';
+import { FolderPickerModal } from './FolderPickerModal';
 import {
   formatTokens,
   formatUsd,
   PERMISSION_PROFILE_META,
   THREAD_STATUS_META,
 } from './format';
+import { GitHubRepoModal } from './GitHubRepoModal';
 
 interface ThreadInspectorProps {
   project: ProjectDto | null;
@@ -233,6 +238,9 @@ export function ThreadInspector({
   const [targetPath, setTargetPath] = useState('');
   const [pathInfo, setPathInfo] = useState<PathValidationResult | null>(null);
   const [addingTarget, setAddingTarget] = useState(false);
+  const [pickingNativeTarget, setPickingNativeTarget] = useState(false);
+  const [targetBrowserOpen, setTargetBrowserOpen] = useState(false);
+  const [targetGithubOpen, setTargetGithubOpen] = useState(false);
   const [targetError, setTargetError] = useState<string | null>(null);
 
   const streamEndRef = useRef<HTMLDivElement | null>(null);
@@ -335,19 +343,41 @@ export function ThreadInspector({
     }
   };
 
-  const handleValidateTargetPath = async () => {
-    if (!targetPath.trim() || targetKind === 'infra_context' || targetKind === 'mcp_server') {
+  const handleValidateTargetPath = async (overridePath?: string) => {
+    const raw = (overridePath ?? targetPath).trim();
+    if (overridePath !== undefined) {
+      setTargetPath(raw);
+    }
+    if (!raw || targetKind === 'infra_context' || targetKind === 'mcp_server') {
       setPathInfo(null);
       return;
     }
     try {
-      const info = await api.validatePath(targetPath.trim());
+      const info = await api.validatePath(raw);
       setPathInfo(info);
       if (!targetLabel.trim() && info.suggestedLabel) {
         setTargetLabel(info.suggestedLabel);
       }
     } catch {
       setPathInfo(null);
+    }
+  };
+
+  const handlePickNativeTarget = async () => {
+    setPickingNativeTarget(true);
+    setTargetError(null);
+    try {
+      const res = await api.pickFolderNative(targetPath || undefined);
+      if (res.path) {
+        setTargetKind('local_folder');
+        await handleValidateTargetPath(res.path);
+      } else if (!res.supported) {
+        setTargetBrowserOpen(true);
+      }
+    } catch {
+      setTargetBrowserOpen(true);
+    } finally {
+      setPickingNativeTarget(false);
     }
   };
 
@@ -828,6 +858,40 @@ export function ThreadInspector({
                   />
                 </div>
 
+                {targetKind !== 'infra_context' && (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handlePickNativeTarget()}
+                      disabled={pickingNativeTarget}
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#242320] hover:bg-[#2f2e2a] border border-white/[0.08] text-[11.5px] text-[#f2f0ea] cursor-pointer disabled:opacity-50"
+                    >
+                      {pickingNativeTarget ? (
+                        <Loader2 className="w-3 h-3 animate-spin text-[#d97757]" />
+                      ) : (
+                        <FolderOpen className="w-3 h-3 text-[#d97757]" />
+                      )}
+                      Ordner…
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTargetBrowserOpen(true)}
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#242320] hover:bg-[#2f2e2a] border border-white/[0.08] text-[11.5px] text-[#eceae4] cursor-pointer"
+                    >
+                      <FolderSearch className="w-3 h-3 text-[#a8a49b]" />
+                      Browser
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTargetGithubOpen(true)}
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#242320] hover:bg-[#2f2e2a] border border-white/[0.08] text-[11.5px] text-[#f2f0ea] cursor-pointer"
+                    >
+                      <Github className="w-3 h-3 text-[#6bb88b]" />
+                      GitHub
+                    </button>
+                  </div>
+                )}
+
                 <input
                   type="text"
                   required
@@ -840,7 +904,7 @@ export function ThreadInspector({
                   placeholder={
                     targetKind === 'infra_context'
                       ? 'z. B. Hyper-V Host WIN-LAB01 · NAT-Switch LabNet'
-                      : 'z. B. C:\\Projekte\\ForgeDesk'
+                      : 'Gewählter Pfad erscheint hier (oder direkt einfügen)'
                   }
                   className="w-full bg-[#141413] border border-white/[0.1] rounded-lg px-3 py-2 text-[12px] font-mono text-[#eceae4] placeholder:text-[#66625b]"
                 />
@@ -920,6 +984,28 @@ export function ThreadInspector({
             </>
           )}
         </div>
+      )}
+
+      {targetBrowserOpen && (
+        <FolderPickerModal
+          initialPath={targetPath || undefined}
+          onSelect={(picked) => {
+            setTargetKind('local_folder');
+            void handleValidateTargetPath(picked);
+          }}
+          onClose={() => setTargetBrowserOpen(false)}
+        />
+      )}
+
+      {targetGithubOpen && (
+        <GitHubRepoModal
+          onSelected={({ localPath, repoName }) => {
+            setTargetKind('git_repo');
+            if (!targetLabel.trim()) setTargetLabel(repoName);
+            void handleValidateTargetPath(localPath);
+          }}
+          onClose={() => setTargetGithubOpen(false)}
+        />
       )}
     </section>
   );

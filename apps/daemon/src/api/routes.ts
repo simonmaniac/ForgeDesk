@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
 import {
   createProjectSchema,
   createTargetSchema,
@@ -16,6 +17,8 @@ import type { EventBus } from '../orchestrator/event-bus.js';
 import { inspectLocalPath, type ProjectService } from '../orchestrator/project-service.js';
 import type { ThreadManager } from '../orchestrator/thread-manager.js';
 import type { SettingsService } from '../security/settings.js';
+import { browseDirectory, pickFolderNative } from '../workspace/fs-browser.js';
+import { cloneGitHubRepo, getGitHubStatus, listGitHubRepos } from '../workspace/github.js';
 
 export interface RouteDependencies {
   projectService: ProjectService;
@@ -106,6 +109,49 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
       });
     }
     return inspectLocalPath(parsed.data.path);
+  });
+
+  app.get<{ Querystring: { path?: string } }>('/api/fs/browse', async (request) => {
+    return browseDirectory(request.query?.path);
+  });
+
+  app.post('/api/fs/pick-folder', async (request) => {
+    const body = (request.body ?? {}) as { initialDir?: string };
+    return pickFolderNative(body.initialDir);
+  });
+
+  app.get('/api/github/status', async () => {
+    return getGitHubStatus();
+  });
+
+  app.get<{ Querystring: { search?: string } }>('/api/github/repos', async (request, reply) => {
+    try {
+      const repos = await listGitHubRepos(request.query?.search);
+      return { repos };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return reply.code(400).send({
+        error: `GitHub-Repos konnten nicht geladen werden: ${message}`,
+      });
+    }
+  });
+
+  app.post('/api/github/clone', async (request, reply) => {
+    const schema = z.object({
+      repoSlug: z.string().trim().min(3),
+      baseDir: z.string().trim().min(1),
+    });
+    const parsed = schema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Bitte Repository und lokalen Zielordner angeben.' });
+    }
+    try {
+      const res = await cloneGitHubRepo(parsed.data);
+      return res;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return reply.code(400).send({ error: message });
+    }
   });
 
   // Projects
