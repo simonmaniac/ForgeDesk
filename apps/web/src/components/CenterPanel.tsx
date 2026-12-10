@@ -5,6 +5,8 @@ import {
   ArrowUpRight,
   Brain,
   CheckCircle2,
+  Columns2,
+  Copy,
   Edit3,
   Folder,
   FolderGit2,
@@ -55,11 +57,14 @@ interface CenterPanelProps {
   decisions: DecisionCardDto[];
   models: ModelDefinition[];
   settings: SettingsStatusDto | null;
+  hasActiveCompare?: boolean;
   onSettingsUpdated: (next: SettingsStatusDto) => void;
   onSelectThread: (threadId: string) => void;
   onDecisionUpdated: (card: DecisionCardDto) => void;
   onCoordinatorUpdated: (session: CoordinatorSessionDto) => void;
   onCoordinatorReset: () => void;
+  onOpenCompare: () => void;
+  onCloneProject: () => void;
   onEditProject: () => void;
   onTogglePin: () => void;
   onDeleteProject: () => void;
@@ -77,11 +82,14 @@ export function CenterPanel({
   decisions,
   models,
   settings,
+  hasActiveCompare,
   onSettingsUpdated,
   onSelectThread,
   onDecisionUpdated,
   onCoordinatorUpdated,
   onCoordinatorReset,
+  onOpenCompare,
+  onCloneProject,
   onEditProject,
   onTogglePin,
   onDeleteProject,
@@ -231,6 +239,27 @@ export function CenterPanel({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenCompare}
+              title="A/B-Modell-Vergleich (2–3 Modelle parallel testen & nebeneinander vergleichen)"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer mr-1 ${
+                hasActiveCompare
+                  ? 'bg-[#d97757]/16 border-[#d97757]/40 text-[#f0a084] hover:bg-[#d97757]/24'
+                  : 'bg-[#1f1e1c] hover:bg-[#282724] border-white/[0.08] text-[#cfcbb8]'
+              }`}
+            >
+              <Columns2 className="w-3.5 h-3.5" />
+              <span>A/B-Test</span>
+            </button>
+            <button
+              type="button"
+              onClick={onCloneProject}
+              title="Projekt duplizieren (leer, ohne Chat & Threads)"
+              className="p-1.5 rounded-lg text-[#8a867e] hover:text-[#eceae4] hover:bg-white/[0.06] transition-colors cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => void handleReset()}

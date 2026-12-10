@@ -356,7 +356,48 @@ describe('ForgeDesk Daemon Core', () => {
     expect(resolveRes.json().status).toBe('resolved');
     expect(resolveRes.json().selectedKey).toBe('A');
 
-    // Delete project cleanly
+    // Clone project cleanly (empty chat & threads, copied INSTRUCTIONS.md)
+    const cloneRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/projects/${project.id}/clone`,
+      payload: {
+        name: 'Koordinator A/B Test',
+        includeInstructions: true,
+        includeMemory: false,
+      },
+    });
+    expect(cloneRes.statusCode).toBe(201);
+    const cloned = cloneRes.json();
+    expect(cloned.name).toBe('Koordinator A/B Test');
+    expect(cloned.stats.totalThreads).toBe(0);
+
+    const clonedCoord = (
+      await ctx.app.inject({ method: 'GET', url: `/api/projects/${cloned.id}/coordinator` })
+    ).json();
+    expect(clonedCoord.events).toHaveLength(0);
+
+    const clonedCtx = (
+      await ctx.app.inject({ method: 'GET', url: `/api/projects/${cloned.id}/context` })
+    ).json();
+    expect(clonedCtx.instructions).toContain('TypeScript strict');
+
+    // Start read_only A/B thread override on cloned project
+    const abRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/projects/${cloned.id}/threads`,
+      payload: {
+        title: '[A/B · Sonnet] Analyse',
+        prompt: 'Was fehlt noch?',
+        permissionProfile: 'read_only',
+        model: 'sonnet',
+      },
+    });
+    expect(abRes.statusCode).toBe(201);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(mockAdapter.calls[mockAdapter.calls.length - 1]?.permissionProfile).toBe('read_only');
+
+    // Delete both projects cleanly
+    await ctx.app.inject({ method: 'DELETE', url: `/api/projects/${cloned.id}` });
     const delRes = await ctx.app.inject({
       method: 'DELETE',
       url: `/api/projects/${project.id}`,

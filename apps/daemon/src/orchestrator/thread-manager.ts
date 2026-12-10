@@ -328,7 +328,7 @@ export class ThreadManager {
       engine,
       workingDirectory,
       additionalDirectories,
-      permissionProfile: project.permissionProfile,
+      permissionProfile: input.permissionProfile ?? project.permissionProfile,
       resumeSessionId: null,
     });
 

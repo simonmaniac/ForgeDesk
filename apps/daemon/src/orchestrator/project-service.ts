@@ -245,6 +245,58 @@ export class ProjectService {
     return false;
   }
 
+  cloneProject(sourceProjectId: string, options?: { name?: string }): ProjectDto | null {
+    const source = this.db.select().from(projects).where(eq(projects.id, sourceProjectId)).get();
+    if (!source) return null;
+
+    const newId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const cloneName = options?.name?.trim() || `${source.name} (Kopie)`;
+
+    this.db
+      .insert(projects)
+      .values({
+        id: newId,
+        name: cloneName,
+        description: source.description,
+        icon: source.icon,
+        pinned: false,
+        defaultEngine: source.defaultEngine,
+        defaultModel: source.defaultModel,
+        defaultEffort: source.defaultEffort,
+        permissionProfile: source.permissionProfile,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    const sourceTargets = this.db
+      .select()
+      .from(projectTargets)
+      .where(eq(projectTargets.projectId, sourceProjectId))
+      .all();
+
+    for (const t of sourceTargets) {
+      this.db
+        .insert(projectTargets)
+        .values({
+          id: crypto.randomUUID(),
+          projectId: newId,
+          label: t.label,
+          kind: t.kind,
+          path: t.path,
+          repoSlug: t.repoSlug,
+          isDefault: t.isDefault,
+          createdAt: now,
+        })
+        .run();
+    }
+
+    const cloned = this.getProject(newId)!;
+    this.eventBus.emit({ type: 'project:updated', payload: cloned });
+    return cloned;
+  }
+
   addTarget(projectId: string, input: CreateTargetInput): ProjectTargetDto | null {
     const existingProject = this.db.select().from(projects).where(eq(projects.id, projectId)).get();
     if (!existingProject) return null;

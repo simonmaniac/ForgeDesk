@@ -1,4 +1,5 @@
 import type {
+  CloneProjectInput,
   CoordinatorEventDto,
   CoordinatorMessageInput,
   CoordinatorSessionDto,
@@ -180,6 +181,11 @@ export const api = {
   deleteProject: (id: string) =>
     request<{ ok: boolean }>(`/api/projects/${id}`, {
       method: 'DELETE',
+    }),
+  cloneProject: (id: string, input?: Partial<CloneProjectInput>) =>
+    request<ProjectDto>(`/api/projects/${id}/clone`, {
+      method: 'POST',
+      body: JSON.stringify(input ?? {}),
     }),
 
   addTarget: (projectId: string, input: CreateTargetInput) =>

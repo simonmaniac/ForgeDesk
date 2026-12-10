@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  cloneProjectSchema,
   coordinatorMessageSchema,
   createProjectSchema,
   createTargetSchema,
@@ -215,6 +216,31 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
       return reply.code(404).send({ error: 'Projekt nicht gefunden' });
     }
     return { ok: true };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/projects/:id/clone', async (request, reply) => {
+    const parsed = cloneProjectSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: parsed.error.issues[0]?.message ?? 'Ungültige Kopier-Optionen',
+        details: parsed.error.issues,
+      });
+    }
+
+    const cloned = projectService.cloneProject(request.params.id, { name: parsed.data.name });
+    if (!cloned) {
+      return reply.code(404).send({ error: 'Quellprojekt nicht gefunden' });
+    }
+
+    const sourceContext = contextStore.readAll(request.params.id);
+    if (parsed.data.includeInstructions) {
+      contextStore.writeInstructions(cloned.id, sourceContext.instructions);
+    }
+    if (parsed.data.includeMemory) {
+      contextStore.writeMemory(cloned.id, sourceContext.memory);
+    }
+
+    return reply.code(201).send(cloned);
   });
 
   // Project targets

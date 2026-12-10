@@ -14,6 +14,8 @@ import type {
 import { api } from './api/client';
 import { useDaemonWebSocket } from './api/ws';
 import { CenterPanel } from './components/CenterPanel';
+import { CloneProjectModal } from './components/CloneProjectModal';
+import { CompareModelsModal } from './components/CompareModelsModal';
 import { ProjectModal } from './components/ProjectModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
@@ -81,6 +83,11 @@ export function App() {
     open: boolean;
     mode: 'create' | 'edit';
   }>({ open: false, mode: 'create' });
+  const [cloneModalOpen, setCloneModalOpen] = useState(false);
+  const [compareModalOpen, setCompareModalOpen] = useState(false);
+  const [compareThreadsByProject, setCompareThreadsByProject] = useState<Record<string, string[]>>(
+    {},
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
 
@@ -203,6 +210,24 @@ export function App() {
       }
     })();
   }, [selectedThreadId]);
+
+  // Load thread events for all active A/B comparison threads when compare modal is open
+  const activeCompareIds = selectedProjectId ? compareThreadsByProject[selectedProjectId] ?? [] : [];
+  const activeCompareKey = activeCompareIds.join(',');
+  useEffect(() => {
+    if (!compareModalOpen || !activeCompareKey) return;
+    const ids = activeCompareKey.split(',').filter(Boolean);
+    void Promise.all(
+      ids.map(async (tid) => {
+        try {
+          const { events } = await api.getThreadEvents(tid);
+          setEventsByThread((prev) => ({ ...prev, [tid]: events }));
+        } catch {
+          // Ignore individual fetch errors
+        }
+      }),
+    );
+  }, [compareModalOpen, activeCompareKey]);
 
   const upsertProject = useCallback((project: ProjectDto) => {
     setProjects((prev) => {
@@ -503,6 +528,9 @@ export function App() {
         decisions={selectedDecisions}
         models={models}
         settings={settings}
+        hasActiveCompare={
+          selectedProjectId ? (compareThreadsByProject[selectedProjectId]?.length ?? 0) > 0 : false
+        }
         onSettingsUpdated={setSettings}
         onSelectThread={(threadId) => {
           setSelectedThreadId(threadId);
@@ -516,6 +544,8 @@ export function App() {
           if (!selectedProjectId) return;
           setCoordEventsByProject((prev) => ({ ...prev, [selectedProjectId]: [] }));
         }}
+        onOpenCompare={() => setCompareModalOpen(true)}
+        onCloneProject={() => setCloneModalOpen(true)}
         onEditProject={() => setProjectModal({ open: true, mode: 'edit' })}
         onTogglePin={() => void handleTogglePin()}
         onDeleteProject={() => void handleDeleteProject()}
@@ -562,6 +592,11 @@ export function App() {
             setSelectedThreadId((curr) => (curr === threadId ? null : curr));
             return { ...prev, [selectedProjectId]: next };
           });
+          setCompareThreadsByProject((prev) => {
+            const list = prev[selectedProjectId];
+            if (!list || !list.includes(threadId)) return prev;
+            return { ...prev, [selectedProjectId]: list.filter((id) => id !== threadId) };
+          });
         }}
         onProjectUpdated={upsertProject}
       />
@@ -579,6 +614,48 @@ export function App() {
             upsertProject(saved);
             setSelectedProjectId(saved.id);
           }}
+        />
+      )}
+
+      {cloneModalOpen && selectedProject && (
+        <CloneProjectModal
+          project={selectedProject}
+          onClose={() => setCloneModalOpen(false)}
+          onCloned={(cloned) => {
+            upsertProject(cloned);
+            setSelectedProjectId(cloned.id);
+            setSelectedThreadId(null);
+            setRightTab('threads');
+          }}
+        />
+      )}
+
+      {compareModalOpen && selectedProject && (
+        <CompareModelsModal
+          project={selectedProject}
+          models={models}
+          activeCompareThreadIds={compareThreadsByProject[selectedProject.id] ?? []}
+          threads={projectThreads}
+          eventsByThread={eventsByThread}
+          streamingByThread={streamingByThread}
+          onStarted={(threadIds) => {
+            setCompareThreadsByProject((prev) => ({
+              ...prev,
+              [selectedProject.id]: threadIds,
+            }));
+          }}
+          onResetCompare={() => {
+            setCompareThreadsByProject((prev) => {
+              const copy = { ...prev };
+              delete copy[selectedProject.id];
+              return copy;
+            });
+          }}
+          onOpenThread={(threadId) => {
+            setSelectedThreadId(threadId);
+            setRightTab('threads');
+          }}
+          onClose={() => setCompareModalOpen(false)}
         />
       )}
 

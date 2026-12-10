@@ -32,6 +32,12 @@ export const createProjectSchema = z.object({
 
 export const updateProjectSchema = createProjectSchema.partial();
 
+export const cloneProjectSchema = z.object({
+  name: z.string().trim().min(1, 'Projektname darf nicht leer sein').max(120).optional(),
+  includeInstructions: z.boolean().optional().default(true),
+  includeMemory: z.boolean().optional().default(true),
+});
+
 export const createTargetSchema = z.object({
   label: z.string().trim().min(1, 'Bezeichnung darf nicht leer sein').max(120),
   kind: z.enum(TARGET_KINDS).default('local_folder'),
@@ -45,6 +51,7 @@ export const createThreadSchema = z.object({
   prompt: z.string().trim().min(1, 'Prompt darf nicht leer sein'),
   targetId: z.string().trim().optional().nullable(),
   workspaceMode: z.enum(WORKSPACE_MODES).optional().default('direct_folder'),
+  permissionProfile: z.enum(PERMISSION_PROFILES).optional(),
   engine: z.enum(ENGINE_IDS).optional(),
   model: z.string().trim().min(1).optional(),
   effort: z.enum(EFFORT_LEVELS).optional(),
@@ -114,6 +121,7 @@ export interface TestKeyResultDto {
 
 export type CreateProjectInput = z.infer<typeof createProjectSchema>;
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
+export type CloneProjectInput = z.infer<typeof cloneProjectSchema>;
 export type CreateTargetInput = z.infer<typeof createTargetSchema>;
 export type CreateThreadInput = z.infer<typeof createThreadSchema>;
 export type SteerThreadInput = z.infer<typeof steerThreadSchema>;
