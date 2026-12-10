@@ -334,16 +334,43 @@ export function App() {
 
   const handleDeleteProject = async () => {
     if (!selectedProject) return;
+    const targetId = selectedProject.id;
     const confirmed = window.confirm(
       `Projekt "${selectedProject.name}" wirklich löschen? Lokale Dateien auf deiner Festplatte bleiben unberührt.`,
     );
     if (!confirmed) return;
-    await api.deleteProject(selectedProject.id);
-    setProjects((prev) => {
-      const remaining = prev.filter((p) => p.id !== selectedProject.id);
-      setSelectedProjectId(remaining[0]?.id ?? null);
-      return remaining;
-    });
+    try {
+      await api.deleteProject(targetId);
+      setProjects((prev) => {
+        const remaining = prev.filter((p) => p.id !== targetId);
+        setSelectedProjectId(remaining[0]?.id ?? null);
+        return remaining;
+      });
+      setThreadsByProject((prev) => {
+        const copy = { ...prev };
+        delete copy[targetId];
+        return copy;
+      });
+      setCoordinatorByProject((prev) => {
+        const copy = { ...prev };
+        delete copy[targetId];
+        return copy;
+      });
+      setCoordEventsByProject((prev) => {
+        const copy = { ...prev };
+        delete copy[targetId];
+        return copy;
+      });
+      setDecisionsByProject((prev) => {
+        const copy = { ...prev };
+        delete copy[targetId];
+        return copy;
+      });
+    } catch (err) {
+      window.alert(
+        `Projekt konnte nicht gelöscht werden: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   };
 
   return (

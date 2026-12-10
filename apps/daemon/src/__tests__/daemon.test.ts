@@ -313,5 +313,16 @@ describe('ForgeDesk Daemon Core', () => {
     expect(resolveRes.statusCode).toBe(200);
     expect(resolveRes.json().status).toBe('resolved');
     expect(resolveRes.json().selectedKey).toBe('A');
+
+    // Delete project cleanly
+    const delRes = await ctx.app.inject({
+      method: 'DELETE',
+      url: `/api/projects/${project.id}`,
+    });
+    expect(delRes.statusCode).toBe(200);
+    expect(delRes.json().ok).toBe(true);
+
+    const listAfter = (await ctx.app.inject({ method: 'GET', url: '/api/projects' })).json();
+    expect(listAfter.projects).toHaveLength(0);
   });
 });
