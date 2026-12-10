@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS threads (
   target_id TEXT REFERENCES project_targets(id) ON DELETE SET NULL,
   title TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'queued',
+  status_summary TEXT,
   workspace_mode TEXT NOT NULL DEFAULT 'direct_folder',
   working_directory TEXT,
   engine TEXT NOT NULL DEFAULT 'claude',
@@ -174,6 +175,7 @@ export function openDatabase(dbPath: string): DatabaseHandle {
   // Additive migrations for existing Phase 1 SQLite databases
   ensureColumn(sqlite, 'projects', 'default_effort', "TEXT NOT NULL DEFAULT 'medium'");
   ensureColumn(sqlite, 'threads', 'effort', "TEXT NOT NULL DEFAULT 'medium'");
+  ensureColumn(sqlite, 'threads', 'status_summary', 'TEXT');
 
   // Recover any stale running states after daemon restart
   sqlite

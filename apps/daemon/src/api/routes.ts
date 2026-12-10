@@ -11,6 +11,7 @@ import {
   updateContextFileSchema,
   updateProjectSchema,
   updateSettingsSchema,
+  updateThreadSchema,
   validatePathSchema,
 } from '@forgedesk/shared';
 import type { CostTracker } from '../costs/tracker.js';
@@ -416,6 +417,27 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
       return reply.code(404).send({ error: 'Thread nicht gefunden' });
     }
     return thread;
+  });
+
+  app.patch<{ Params: { threadId: string } }>('/api/threads/:threadId', async (request, reply) => {
+    const parsed = updateThreadSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: parsed.error.issues[0]?.message ?? 'Ungültige Thread-Aktualisierung',
+        details: parsed.error.issues,
+      });
+    }
+    const existing = threadManager.getThread(request.params.threadId);
+    if (!existing) {
+      return reply.code(404).send({ error: 'Thread nicht gefunden' });
+    }
+    if (existing.status === 'running' && parsed.data.status && parsed.data.status !== 'running') {
+      return reply.code(409).send({
+        error: 'Laufende Threads müssen zuerst gestoppt werden, bevor ihr Status manuell geändert wird.',
+      });
+    }
+    const updated = threadManager.updateThread(request.params.threadId, parsed.data);
+    return updated;
   });
 
   app.get<{ Params: { threadId: string } }>(

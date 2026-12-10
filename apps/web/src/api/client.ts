@@ -18,6 +18,7 @@ import type {
   ThreadEventDto,
   UpdateProjectInput,
   UpdateSettingsInput,
+  UpdateThreadInput,
   UsageSummaryDto,
 } from '@forgedesk/shared';
 
@@ -202,6 +203,11 @@ export const api = {
   steerThread: (threadId: string, input: SteerThreadInput) =>
     request<ThreadDto>(`/api/threads/${threadId}/steer`, {
       method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateThread: (threadId: string, input: UpdateThreadInput) =>
+    request<ThreadDto>(`/api/threads/${threadId}`, {
+      method: 'PATCH',
       body: JSON.stringify(input),
     }),
   abortThread: (threadId: string) =>

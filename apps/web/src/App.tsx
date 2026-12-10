@@ -177,7 +177,7 @@ export function App() {
         setThreadsByProject((prev) => ({ ...prev, [selectedProjectId]: threadsRes.threads }));
         setSelectedThreadId((curr) => {
           if (curr && threadsRes.threads.some((t) => t.id === curr)) return curr;
-          return threadsRes.threads[0]?.id ?? null;
+          return null;
         });
         setCoordinatorByProject((prev) => ({ ...prev, [selectedProjectId]: coordRes.session }));
         setCoordEventsByProject((prev) => ({ ...prev, [selectedProjectId]: coordRes.events }));
@@ -553,11 +553,12 @@ export function App() {
         activeTab={rightTab}
         onTabChange={setRightTab}
         onSelectThread={setSelectedThreadId}
+        onThreadUpdated={upsertThread}
         onThreadDeleted={(threadId) => {
           if (!selectedProjectId) return;
           setThreadsByProject((prev) => {
             const next = (prev[selectedProjectId] ?? []).filter((t) => t.id !== threadId);
-            setSelectedThreadId(next[0]?.id ?? null);
+            setSelectedThreadId((curr) => (curr === threadId ? null : curr));
             return { ...prev, [selectedProjectId]: next };
           });
         }}

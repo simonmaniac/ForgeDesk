@@ -268,6 +268,7 @@ export class CoordinatorManager {
               id: t.id,
               title: t.title,
               status: t.status,
+              statusSummary: t.statusSummary,
               model: t.model,
               effort: t.effort,
               branchName: t.branchName,
@@ -521,6 +522,60 @@ export class CoordinatorManager {
         ),
 
         tool(
+          'update_thread_status',
+          'Aktualisiert Status und optionale Kurz-Zusammenfassung eines bestehenden Worker-Threads (z. B. als "completed"/Gelöst markieren, auf "waiting_for_user" setzen wenn der Benutzer etwas tun muss, oder zurück auf "idle").',
+          {
+            threadId: z.string().describe('ID des Worker-Threads'),
+            status: z
+              .enum(['waiting_for_user', 'idle', 'completed', 'archived'])
+              .describe('Neuer Status: waiting_for_user (Wartet auf dich), idle (Inaktiv/Bereit), completed (Gelöst) oder archived'),
+            statusSummary: z
+              .string()
+              .max(240)
+              .optional()
+              .describe('Optionale knappe Einzeiler-Zusammenfassung (z. B. was offen ist oder was gelöst wurde)'),
+          },
+          async ({ threadId, status, statusSummary }) => {
+            const existing = this.threadManager.getThread(threadId);
+            if (!existing || existing.projectId !== projectId) {
+              return {
+                isError: true,
+                content: [{ type: 'text', text: `Thread ${threadId} nicht gefunden.` }],
+              };
+            }
+            if (existing.status === 'running') {
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: 'text',
+                    text: `Thread "${existing.title}" läuft aktuell noch und kann erst nach Abschluss umgestellt werden.`,
+                  },
+                ],
+              };
+            }
+            const updated = this.threadManager.updateThread(threadId, {
+              status,
+              ...(statusSummary !== undefined ? { statusSummary } : {}),
+            });
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    updated: true,
+                    threadId: updated?.id,
+                    title: updated?.title,
+                    status: updated?.status,
+                    statusSummary: updated?.statusSummary,
+                  }),
+                },
+              ],
+            };
+          },
+        ),
+
+        tool(
           'update_project_memory',
           'Aktualisiert oder ergänzt einen Abschnitt in der projektweiten MEMORY.md (für wichtige Entscheidungen, Architektur-Fakten, Konventionen).',
           {
@@ -562,7 +617,7 @@ export class CoordinatorManager {
         .slice(0, 20)
         .map(
           (t) =>
-            `- [${t.id}] "${t.title}" | Status: ${t.status} | Branch: ${t.branchName ?? '-'} | Kosten: \$${t.totalCostUsd.toFixed(4)}`,
+            `- [${t.id}] "${t.title}" | Status: ${t.status}${t.statusSummary ? ` (${t.statusSummary})` : ''} | Branch: ${t.branchName ?? '-'} | Kosten: \$${t.totalCostUsd.toFixed(4)}`,
         )
         .join('\n') || '(noch keine Worker-Threads vorhanden)';
 
@@ -573,9 +628,10 @@ Deine Rolle & Arbeitsweise:
 2. **Einfache Fragen direkt beantworten:** Bei einfachen Rückfragen, Erklärungen, Status-Abfragen oder kurzen Code-Lookups antworte direkt (du kannst Dateien mit Read/Glob/Grep lesen und bestehende Threads über \`list_threads\` / \`get_thread_report\` prüfen). Starte dafür KEINEN unnötigen Thread.
 3. **Bestehende Threads wiederverwenden:** Prüfe vor dem Starten eines neuen Threads immer die bestehenden Threads. Passt ein existierender, inaktiver Thread thematisch, nutze \`steer_thread\`, statt einen doppelten Thread anzulegen.
 4. **Komplexere / schreibende Aufgaben delegieren:** Du selbst editierst keine Code-Dateien direkt. Sobald Code geschrieben, geändert, refactored, getestet oder ein mehrstufiges Skript/Setup umgesetzt werden soll, starte automatisch einen Worker-Thread mit \`spawn_thread\` (bei Git-Repos bevorzugt \`workspaceMode: "git_worktree"\`, bei normalen Ordnern \`"direct_folder"\`).
-5. **Entscheidungskarten nutzen:** Wenn eine echte Designentscheidung, Rückfrage mit Optionen oder Freigabe nötig ist, erstelle eine klickbare Karte mit \`create_decision_card\`.
-6. **Projektwissen pflegen:** Halte wichtige Entscheidungen über \`update_project_memory\` in MEMORY.md fest.
-7. Antworte klar, strukturiert und auf Deutsch. Wenn du einen Thread startest oder steuerst, nenne kurz seinen Titel und was er gerade bearbeitet.
+5. **Thread-Status pflegen:** Wenn der Benutzer ein Thema für erledigt erklärt oder eine Aufgabe vollständig abgeschlossen ist, markiere den zugehörigen Thread über \`update_thread_status\` als \`completed\` (Gelöst). Wenn ein Thread ausdrücklich auf eine Aktion des Benutzers wartet, setze ihn auf \`waiting_for_user\`.
+6. **Entscheidungskarten nutzen:** Wenn eine echte Designentscheidung, Rückfrage mit Optionen oder Freigabe nötig ist, erstelle eine klickbare Karte mit \`create_decision_card\`.
+7. **Projektwissen pflegen:** Halte wichtige Entscheidungen über \`update_project_memory\` in MEMORY.md fest.
+8. Antworte klar, strukturiert und auf Deutsch. Wenn du einen Thread startest oder steuerst, nenne kurz seinen Titel und was er gerade bearbeitet.
 
 === Projekt-Targets ===
 ${targetsList}

@@ -35,6 +35,7 @@ export const threads = sqliteTable('threads', {
   targetId: text('target_id').references(() => projectTargets.id, { onDelete: 'set null' }),
   title: text('title').notNull(),
   status: text('status').notNull().default('queued'),
+  statusSummary: text('status_summary'),
   workspaceMode: text('workspace_mode').notNull().default('direct_folder'),
   workingDirectory: text('working_directory'),
   engine: text('engine').notNull().default('claude'),

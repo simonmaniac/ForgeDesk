@@ -236,11 +236,44 @@ describe('ForgeDesk Daemon Core', () => {
       await ctx.app.inject({ method: 'GET', url: `/api/threads/${thread.id}` })
     ).json();
     expect(t2.status).toBe('idle');
+    expect(t2.statusSummary).toContain('Erledigt');
     // Cumulative total across 2 turns must be $0.10, NOT $0.15 (no double-counting!)
     expect(t2.totalCostUsd).toBeCloseTo(0.1, 5);
 
+    // 6. Mark thread manually as Gelöst (completed) via PATCH
+    const patchRes = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/threads/${thread.id}`,
+      payload: {
+        status: 'completed',
+        statusSummary: 'Analyse vollständig abgeschlossen',
+      },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    expect(patchRes.json().status).toBe('completed');
+    expect(patchRes.json().statusSummary).toBe('Analyse vollständig abgeschlossen');
+
+    // 7. Start a thread whose response asks a question -> auto-classified as waiting_for_user
+    const qThreadRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/projects/${project.id}/threads`,
+      payload: {
+        title: 'Rückfrage-Test',
+        prompt: 'Soll ich die Migration jetzt ausführen?',
+      },
+    });
+    expect(qThreadRes.statusCode).toBe(201);
+    const qThread = qThreadRes.json();
+    await new Promise((r) => setTimeout(r, 80));
+
+    const qAfter = (
+      await ctx.app.inject({ method: 'GET', url: `/api/threads/${qThread.id}` })
+    ).json();
+    expect(qAfter.status).toBe('waiting_for_user');
+    expect(qAfter.statusSummary).toContain('Soll ich');
+
     const usage = (await ctx.app.inject({ method: 'GET', url: '/api/usage' })).json();
-    expect(usage.monthlySpentUsd).toBeCloseTo(0.1, 5);
+    expect(usage.monthlySpentUsd).toBeCloseTo(0.25, 5);
     expect(usage.monthlyBudgetUsd).toBe(200);
     expect(usage.cacheHitRate).toBeGreaterThan(0);
   });

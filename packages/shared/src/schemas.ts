@@ -54,6 +54,12 @@ export const steerThreadSchema = z.object({
   effort: z.enum(EFFORT_LEVELS).optional(),
 });
 
+export const updateThreadSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  status: z.enum(THREAD_STATUSES).optional(),
+  statusSummary: z.string().trim().max(260).nullable().optional(),
+});
+
 export const coordinatorMessageSchema = z.object({
   prompt: z.string().trim().min(1, 'Nachricht darf nicht leer sein'),
   model: z.string().trim().min(1).optional(),
@@ -105,6 +111,7 @@ export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
 export type CreateTargetInput = z.infer<typeof createTargetSchema>;
 export type CreateThreadInput = z.infer<typeof createThreadSchema>;
 export type SteerThreadInput = z.infer<typeof steerThreadSchema>;
+export type UpdateThreadInput = z.infer<typeof updateThreadSchema>;
 export type CoordinatorMessageInput = z.infer<typeof coordinatorMessageSchema>;
 export type ResolveDecisionInput = z.infer<typeof resolveDecisionSchema>;
 export type UpdateSettingsInput = z.infer<typeof updateSettingsSchema>;
@@ -150,6 +157,7 @@ export interface ThreadDto {
   targetId: string | null;
   title: string;
   status: ThreadStatus;
+  statusSummary: string | null;
   workspaceMode: WorkspaceMode;
   workingDirectory: string | null;
   engine: EngineId;

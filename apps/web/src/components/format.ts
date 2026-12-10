@@ -28,6 +28,22 @@ export function formatRelativeTime(iso: string): string {
   });
 }
 
+export function formatShortRelativeTime(iso: string): string {
+  const diffMs = Date.now() - new Date(iso).getTime();
+  const sec = Math.max(0, Math.floor(diffMs / 1000));
+  if (sec < 60) return 'jetzt';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h`;
+  const days = Math.floor(hr / 24);
+  if (days < 30) return `${days} T`;
+  return new Date(iso).toLocaleDateString('de-DE', {
+    day: '2-digit',
+    month: '2-digit',
+  });
+}
+
 export const PERMISSION_PROFILE_META: Record<
   PermissionProfile,
   { label: string; shortLabel: string; description: string; tone: string }
@@ -65,36 +81,36 @@ export const THREAD_STATUS_META: Record<
   queued: {
     label: 'Wartend',
     dotClass: 'bg-[#d8a24a]',
-    badgeClass: 'text-[#e0a853] bg-[#e0a853]/12',
+    badgeClass: 'text-[#e0a853] bg-[#e0a853]/12 border-[#e0a853]/25',
   },
   running: {
-    label: 'Läuft',
+    label: 'Aktiv',
     dotClass: 'bg-[#d97757] animate-pulse',
-    badgeClass: 'text-[#e68a6b] bg-[#d97757]/15',
+    badgeClass: 'text-[#e68a6b] bg-[#d97757]/15 border-[#d97757]/30',
   },
   waiting_for_user: {
     label: 'Wartet auf dich',
     dotClass: 'bg-[#e0a853]',
-    badgeClass: 'text-[#e0a853] bg-[#e0a853]/15',
+    badgeClass: 'text-[#f0c06c] bg-[#e0a853]/15 border-[#e0a853]/30',
   },
   idle: {
-    label: 'Bereit',
-    dotClass: 'bg-[#5ea87d]',
-    badgeClass: 'text-[#74bc91] bg-[#5ea87d]/12',
+    label: 'Inaktiv',
+    dotClass: 'bg-[#8f8b83]',
+    badgeClass: 'text-[#b5b1a8] bg-white/[0.06] border-white/[0.1]',
   },
   completed: {
-    label: 'Fertig',
+    label: 'Gelöst',
     dotClass: 'bg-[#5ea87d]',
-    badgeClass: 'text-[#74bc91] bg-[#5ea87d]/12',
+    badgeClass: 'text-[#74bc91] bg-[#5ea87d]/14 border-[#5ea87d]/30',
   },
   archived: {
     label: 'Archiviert',
     dotClass: 'bg-[#76726a]',
-    badgeClass: 'text-[#a8a49b] bg-white/5',
+    badgeClass: 'text-[#9d988f] bg-white/[0.05] border-white/[0.08]',
   },
   failed: {
     label: 'Fehler',
     dotClass: 'bg-[#d9655b]',
-    badgeClass: 'text-[#e37d74] bg-[#d9655b]/15',
+    badgeClass: 'text-[#e88c84] bg-[#d9655b]/15 border-[#d9655b]/30',
   },
 };

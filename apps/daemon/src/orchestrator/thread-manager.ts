@@ -12,16 +12,87 @@ import type {
   ThreadEventDto,
   ThreadEventType,
   ThreadStatus,
+  UpdateThreadInput,
   WorkspaceMode,
 } from '@forgedesk/shared';
 import type { CostTracker } from '../costs/tracker.js';
 import type { AppDatabase } from '../db/index.js';
-import { projectTargets, threadEvents, threads } from '../db/schema.js';
+import { decisionCards, projectTargets, threadEvents, threads } from '../db/schema.js';
 import type { EngineRegistry } from '../engines/registry.js';
 import type { ProjectContextStore } from '../workspace/context-files.js';
 import type { GitWorktreeManager } from '../workspace/worktree.js';
 import type { EventBus } from './event-bus.js';
 import type { ProjectService } from './project-service.js';
+
+function cleanOneLine(raw: string, maxLen = 140): string {
+  const cleaned = raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/^#+\s*/gm, '')
+    .replace(/^[-*•]\s*/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+const USER_ACTION_REGEX =
+  /(\?\s*$|\b(soll ich|möchtest du|willst du|darf ich|sag bescheid|gib (kurz )?bescheid|bitte bestätige|bitte entscheide|schreib\b.*\bthread|wähle\b|option [ab]|wie möchtest du|welchen weg|let me know|would you like|should i|please confirm)\b)/i;
+
+function inferPostTurnStatus(params: {
+  finalText: string;
+  hasPendingDecision: boolean;
+  isError: boolean;
+  errorMessage?: string;
+  aborted?: boolean;
+}): { status: ThreadStatus; statusSummary: string | null } {
+  if (params.aborted) {
+    return { status: 'idle', statusSummary: 'Vom Benutzer gestoppt – bereit für Folgeanweisung' };
+  }
+  if (params.isError) {
+    return {
+      status: 'failed',
+      statusSummary: cleanOneLine(params.errorMessage || 'Fehler bei der Ausführung'),
+    };
+  }
+  if (params.hasPendingDecision) {
+    return {
+      status: 'waiting_for_user',
+      statusSummary: 'Offene Entscheidungskarte wartet auf deine Auswahl',
+    };
+  }
+
+  const lines = params.finalText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith('```'));
+
+  if (lines.length === 0) {
+    return { status: 'idle', statusSummary: 'Turn abgeschlossen' };
+  }
+
+  // Check the trailing lines for a direct question or call to action for the user
+  const tailLines = lines.slice(-4);
+  for (let i = tailLines.length - 1; i >= 0; i--) {
+    const candidate = cleanOneLine(tailLines[i]!);
+    if (candidate.length >= 6 && USER_ACTION_REGEX.test(candidate)) {
+      return {
+        status: 'waiting_for_user',
+        statusSummary: candidate,
+      };
+    }
+  }
+
+  // Otherwise keep thread idle (ready for follow-up or 1-click "Gelöst") with concise takeaway
+  const firstMeaningful =
+    lines.find((l) => !l.startsWith('#') && cleanOneLine(l).length >= 12) ?? lines[lines.length - 1]!;
+  return {
+    status: 'idle',
+    statusSummary: cleanOneLine(firstMeaningful),
+  };
+}
 
 export class ThreadManager {
   private readonly activeControllers = new Map<string, AbortController>();
@@ -43,6 +114,7 @@ export class ThreadManager {
       targetId: row.targetId,
       title: row.title,
       status: row.status as ThreadStatus,
+      statusSummary: row.statusSummary ?? null,
       workspaceMode: row.workspaceMode as WorkspaceMode,
       workingDirectory: row.workingDirectory,
       engine: row.engine as EngineId,
@@ -202,6 +274,7 @@ export class ThreadManager {
         targetId: chosenTarget?.id ?? null,
         title: input.title,
         status: 'running',
+        statusSummary: 'Arbeitet autonom…',
         workspaceMode,
         workingDirectory,
         engine,
@@ -282,6 +355,7 @@ export class ThreadManager {
       .update(threads)
       .set({
         status: 'running',
+        statusSummary: 'Arbeitet autonom…',
         model: nextModel,
         effort: nextEffort,
         lastError: null,
@@ -327,6 +401,35 @@ export class ThreadManager {
       resumeSessionId: thread.externalSessionId,
     });
 
+    return updated;
+  }
+
+  updateThread(threadId: string, input: UpdateThreadInput): ThreadDto | null {
+    const existing = this.getThread(threadId);
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    let nextSummary =
+      input.statusSummary !== undefined ? input.statusSummary : existing.statusSummary;
+
+    if (input.status === 'completed' && input.statusSummary === undefined && !nextSummary) {
+      nextSummary = 'Als gelöst markiert';
+    }
+
+    this.db
+      .update(threads)
+      .set({
+        title: input.title ?? existing.title,
+        status: input.status ?? existing.status,
+        statusSummary: nextSummary,
+        updatedAt: now,
+      })
+      .where(eq(threads.id, threadId))
+      .run();
+
+    const updated = this.getThread(threadId)!;
+    this.eventBus.emit({ type: 'thread:updated', payload: updated });
+    this.projectService.emitProjectUpdated(existing.projectId);
     return updated;
   }
 
@@ -479,6 +582,19 @@ export class ThreadManager {
               event.title,
               event.metadata,
             );
+
+            if (event.type === 'tool_use' && event.title) {
+              const liveSummary = `Arbeitet autonom: ${event.title}`;
+              this.db
+                .update(threads)
+                .set({ statusSummary: liveSummary, updatedAt: new Date().toISOString() })
+                .where(eq(threads.id, params.threadId))
+                .run();
+              const current = this.getThread(params.threadId);
+              if (current) {
+                this.eventBus.emit({ type: 'thread:updated', payload: current });
+              }
+            }
           },
         },
       );
@@ -532,17 +648,28 @@ export class ThreadManager {
         });
       }
 
-      const finalStatus: ThreadStatus = result.aborted
-        ? 'idle'
-        : result.isError
-          ? 'failed'
-          : 'idle';
+      const pendingDecision = this.db
+        .select({ id: decisionCards.id })
+        .from(decisionCards)
+        .where(
+          sql`${decisionCards.threadId} = ${params.threadId} AND ${decisionCards.status} = 'pending'`,
+        )
+        .get();
+
+      const { status: finalStatus, statusSummary } = inferPostTurnStatus({
+        finalText: result.finalText,
+        hasPendingDecision: Boolean(pendingDecision),
+        isError: result.isError,
+        errorMessage: result.errorMessage,
+        aborted: result.aborted,
+      });
 
       const now = new Date().toISOString();
       this.db
         .update(threads)
         .set({
           status: finalStatus,
+          statusSummary,
           externalSessionId: result.sessionId ?? beforeThread?.externalSessionId ?? null,
           totalCostUsd: nextCostUsd,
           totalInputTokens: nextInputTokens,
@@ -604,6 +731,7 @@ export class ThreadManager {
         .update(threads)
         .set({
           status: 'failed',
+          statusSummary: cleanOneLine(errorMessage),
           lastError: errorMessage,
           updatedAt: now,
         })

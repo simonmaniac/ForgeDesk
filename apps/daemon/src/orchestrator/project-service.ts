@@ -118,7 +118,7 @@ export class ProjectService {
       .select({
         totalThreads: sql<number>`COUNT(*)`,
         runningThreads: sql<number>`COALESCE(SUM(CASE WHEN ${threads.status} IN ('running', 'queued') THEN 1 ELSE 0 END), 0)`,
-        waitingThreads: sql<number>`COALESCE(SUM(CASE WHEN ${threads.status} = 'waiting_for_user' THEN 1 ELSE 0 END), 0)`,
+        waitingThreads: sql<number>`COALESCE(SUM(CASE WHEN ${threads.status} IN ('waiting_for_user', 'failed') THEN 1 ELSE 0 END), 0)`,
         totalCostUsd: sql<number>`COALESCE(SUM(${threads.totalCostUsd}), 0)`,
       })
       .from(threads)

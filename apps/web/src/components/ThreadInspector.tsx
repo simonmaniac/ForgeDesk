@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   BookOpen,
   Brain,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  CircleDot,
   Clock,
   FileText,
   Folder,
@@ -15,13 +20,16 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
+  Search,
   Send,
   Server,
   Square,
   Terminal,
   Trash2,
   User,
+  X,
 } from 'lucide-react';
 import {
   PERMISSION_PROFILES,
@@ -33,12 +41,14 @@ import {
   type TargetKind,
   type ThreadDto,
   type ThreadEventDto,
+  type ThreadStatus,
 } from '@forgedesk/shared';
 import { api, type PathValidationResult } from '../api/client';
 import { ActivityGroup, groupEventsForDisplay } from './ActivityGroup';
 import { EffortSelector } from './EffortSelector';
 import { FolderPickerModal } from './FolderPickerModal';
 import {
+  formatShortRelativeTime,
   formatTokens,
   formatUsd,
   PERMISSION_PROFILE_META,
@@ -46,6 +56,9 @@ import {
 } from './format';
 import { GitHubRepoModal } from './GitHubRepoModal';
 import { MarkdownContent } from './MarkdownContent';
+
+type ThreadGroupKey = 'active' | 'waiting' | 'idle' | 'resolved';
+type ThreadFilterKey = 'all' | ThreadGroupKey;
 
 interface ThreadInspectorProps {
   width: number;
@@ -58,7 +71,8 @@ interface ThreadInspectorProps {
   models: ModelDefinition[];
   activeTab: 'threads' | 'context';
   onTabChange: (tab: 'threads' | 'context') => void;
-  onSelectThread: (threadId: string) => void;
+  onSelectThread: (threadId: string | null) => void;
+  onThreadUpdated: (thread: ThreadDto) => void;
   onThreadDeleted: (threadId: string) => void;
   onProjectUpdated: (project: ProjectDto) => void;
 }
@@ -75,6 +89,7 @@ export function ThreadInspector({
   activeTab,
   onTabChange,
   onSelectThread,
+  onThreadUpdated,
   onThreadDeleted,
   onProjectUpdated,
 }: ThreadInspectorProps) {
@@ -84,6 +99,17 @@ export function ThreadInspector({
   const [steering, setSteering] = useState(false);
   const [steerError, setSteerError] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
+
+  // Thread overview search, filter & collapsible group state
+  const [threadSearch, setThreadSearch] = useState('');
+  const [threadFilter, setThreadFilter] = useState<ThreadFilterKey>('all');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<ThreadGroupKey, boolean>>({
+    active: false,
+    waiting: false,
+    idle: false,
+    resolved: true,
+  });
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
 
   // Target form state (Kontext tab)
   const [targetLabel, setTargetLabel] = useState('');
@@ -197,6 +223,71 @@ export function ThreadInspector({
     }
   };
 
+  const handleUpdateThreadStatus = async (threadId: string, status: ThreadStatus) => {
+    setUpdatingStatusId(threadId);
+    try {
+      const updated = await api.updateThread(threadId, { status });
+      onThreadUpdated(updated);
+    } catch (err) {
+      setSteerError(err instanceof Error ? err.message : 'Status konnte nicht geändert werden.');
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
+
+  const toggleGroupCollapsed = (group: ThreadGroupKey) => {
+    setCollapsedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
+  };
+
+  // Bucket threads into Claude-style status groups
+  const groupedThreads = useMemo(() => {
+    const q = threadSearch.trim().toLowerCase();
+    const matchesSearch = (t: ThreadDto) => {
+      if (!q) return true;
+      return (
+        t.title.toLowerCase().includes(q) ||
+        (t.statusSummary ?? '').toLowerCase().includes(q) ||
+        (t.branchName ?? '').toLowerCase().includes(q)
+      );
+    };
+
+    const buckets: Record<ThreadGroupKey, ThreadDto[]> = {
+      active: [],
+      waiting: [],
+      idle: [],
+      resolved: [],
+    };
+
+    for (const t of threads) {
+      if (!matchesSearch(t)) continue;
+      if (t.status === 'running' || t.status === 'queued') {
+        buckets.active.push(t);
+      } else if (t.status === 'waiting_for_user' || t.status === 'failed') {
+        buckets.waiting.push(t);
+      } else if (t.status === 'completed' || t.status === 'archived') {
+        buckets.resolved.push(t);
+      } else {
+        buckets.idle.push(t);
+      }
+    }
+
+    return buckets;
+  }, [threads, threadSearch]);
+
+  const counts = useMemo(() => {
+    let active = 0;
+    let waiting = 0;
+    let idle = 0;
+    let resolved = 0;
+    for (const t of threads) {
+      if (t.status === 'running' || t.status === 'queued') active += 1;
+      else if (t.status === 'waiting_for_user' || t.status === 'failed') waiting += 1;
+      else if (t.status === 'completed' || t.status === 'archived') resolved += 1;
+      else idle += 1;
+    }
+    return { active, waiting, idle, resolved, total: threads.length };
+  }, [threads]);
+
   const handleValidateTargetPath = async (overridePath?: string) => {
     const raw = (overridePath ?? targetPath).trim();
     if (overridePath !== undefined) {
@@ -299,7 +390,61 @@ export function ThreadInspector({
     }
   };
 
+  const renderStatusIcon = (status: ThreadStatus, sizeClass = 'w-4 h-4') => {
+    switch (status) {
+      case 'running':
+      case 'queued':
+        return <Loader2 className={`${sizeClass} text-[#d97757] animate-spin shrink-0`} />;
+      case 'waiting_for_user':
+        return <AlertCircle className={`${sizeClass} text-[#e0a853] shrink-0`} />;
+      case 'failed':
+        return <AlertCircle className={`${sizeClass} text-[#d9655b] shrink-0`} />;
+      case 'completed':
+      case 'archived':
+        return <CheckCircle2 className={`${sizeClass} text-[#5ea87d] shrink-0`} />;
+      default:
+        return <CircleDot className={`${sizeClass} text-[#8f8b83] shrink-0`} />;
+    }
+  };
+
   const hasSteerModelOption = models.some((m) => m.id === steerModel);
+
+  const GROUP_SECTIONS: Array<{
+    key: ThreadGroupKey;
+    label: string;
+    subtitle: string;
+    accentClass: string;
+  }> = [
+    {
+      key: 'active',
+      label: 'Aktiv',
+      subtitle: 'Arbeitet autonom',
+      accentClass: 'text-[#e68a6b]',
+    },
+    {
+      key: 'waiting',
+      label: 'Wartet auf dich',
+      subtitle: 'Rückfrage oder Prüfung',
+      accentClass: 'text-[#f0c06c]',
+    },
+    {
+      key: 'idle',
+      label: 'Inaktiv',
+      subtitle: 'Bereit für Folgeanweisung',
+      accentClass: 'text-[#a8a49b]',
+    },
+    {
+      key: 'resolved',
+      label: 'Gelöst',
+      subtitle: 'Abgeschlossen',
+      accentClass: 'text-[#74bc91]',
+    },
+  ];
+
+  const visibleSections = GROUP_SECTIONS.filter(
+    (s) =>
+      (threadFilter === 'all' || threadFilter === s.key) && groupedThreads[s.key].length > 0,
+  );
 
   return (
     <section
@@ -311,14 +456,44 @@ export function ThreadInspector({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => onTabChange('threads')}
-            className={`px-3 py-1.5 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer ${
+            onClick={() => {
+              if (activeTab === 'threads' && selectedThread) {
+                onSelectThread(null);
+              } else {
+                onTabChange('threads');
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer ${
               activeTab === 'threads'
                 ? 'bg-[#262522] text-[#f2f0ea]'
                 : 'text-[#8f8b83] hover:text-[#eceae4]'
             }`}
           >
-            Threads ({threads.length})
+            <span>Threads</span>
+            {counts.waiting > 0 ? (
+              <span
+                title={`${counts.waiting} Thread(s) warten auf dich`}
+                className="px-1.5 py-0.2 rounded-full bg-[#e0a853]/22 text-[#f3c674] text-[10.5px] font-semibold font-mono leading-tight"
+              >
+                {counts.waiting}
+              </span>
+            ) : counts.active > 0 ? (
+              <span
+                title={`${counts.active} Thread(s) arbeiten autonom`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full bg-[#d97757]/20 text-[#f0a084] text-[10.5px] font-semibold font-mono leading-tight"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#d97757] animate-pulse" />
+                {counts.active}
+              </span>
+            ) : (
+              <span className="text-[#8f8b83] text-[11.5px] font-normal">({counts.total})</span>
+            )}
+            {counts.waiting > 0 && counts.active > 0 && (
+              <span
+                title={`${counts.active} Thread(s) arbeiten zusätzlich autonom`}
+                className="w-1.5 h-1.5 rounded-full bg-[#d97757] animate-pulse"
+              />
+            )}
           </button>
           <button
             type="button"
@@ -334,76 +509,262 @@ export function ThreadInspector({
         </div>
       </div>
 
-      {/* TAB 1: THREADS + INSPECTOR */}
+      {/* TAB 1: THREADS OVERVIEW OR DETAIL INSPECTOR */}
       {activeTab === 'threads' ? (
         <>
-          {/* Compact Thread Switcher Strip */}
-          {threads.length > 0 && (
-            <div className="px-3 py-2 border-b border-white/[0.08] bg-[#141413] flex items-center gap-1.5 overflow-x-auto shrink-0">
-              {threads.map((t) => {
-                const active = t.id === selectedThread?.id;
-                const meta = THREAD_STATUS_META[t.status];
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => onSelectThread(t.id)}
-                    title={`${t.title} · ${meta.label} · ${formatUsd(t.totalCostUsd)}`}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] border transition-colors shrink-0 max-w-[210px] cursor-pointer ${
-                      active
-                        ? 'bg-[#252420] border-[#d97757]/50 text-[#f4f2ec]'
-                        : 'bg-[#1a1917] hover:bg-[#21201d] border-white/[0.07] text-[#a8a49b]'
-                    }`}
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} />
-                    <span className="truncate font-medium">{t.title}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
           {!selectedThread ? (
-            <div className="flex-1 flex items-center justify-center p-8 text-center">
-              <div className="max-w-xs space-y-2">
-                <Terminal className="w-6 h-6 mx-auto text-[#6d6962]" />
-                <p className="text-[13.5px] font-medium text-[#b5b1a8]">Noch keine Worker-Threads</p>
-                <p className="text-[12px] text-[#76726a] leading-relaxed">
-                  Schreib einfach links mit dem Koordinator. Sobald eine größere oder schreibende
-                  Aufgabe ansteht, startet er hier automatisch einen Thread mit Live-Tool-Ausgaben.
-                </p>
+            /* LEVEL 1: GROUPED THREADS OVERVIEW */
+            threads.length === 0 ? (
+              <div className="flex-1 flex items-center justify-center p-8 text-center">
+                <div className="max-w-xs space-y-2">
+                  <Terminal className="w-6 h-6 mx-auto text-[#6d6962]" />
+                  <p className="text-[13.5px] font-medium text-[#b5b1a8]">
+                    Noch keine Worker-Threads
+                  </p>
+                  <p className="text-[12px] text-[#76726a] leading-relaxed">
+                    Schreib einfach links mit dem Koordinator. Sobald eine größere oder schreibende
+                    Aufgabe ansteht, startet er hier automatisch einen Thread mit Live-Status.
+                  </p>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                {/* Search & Quick Filter Bar */}
+                <div className="px-3.5 pt-3 pb-2.5 border-b border-white/[0.07] bg-[#151513] space-y-2 shrink-0">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#76726a] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={threadSearch}
+                      onChange={(e) => setThreadSearch(e.target.value)}
+                      placeholder="Threads durchsuchen…"
+                      className="w-full bg-[#1e1d1b] border border-white/[0.08] focus:border-[#d97757]/50 focus:outline-none rounded-lg pl-8 pr-7 py-1.5 text-[12.5px] text-[#eceae4] placeholder:text-[#6e6a63] transition-colors"
+                    />
+                    {threadSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setThreadSearch('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-[#76726a] hover:text-[#eceae4] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Status Filter Chips */}
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {(
+                      [
+                        { key: 'all', label: 'Alle', count: counts.total },
+                        { key: 'active', label: 'Aktiv', count: counts.active },
+                        { key: 'waiting', label: 'Wartet', count: counts.waiting },
+                        { key: 'idle', label: 'Inaktiv', count: counts.idle },
+                        { key: 'resolved', label: 'Gelöst', count: counts.resolved },
+                      ] as const
+                    ).map((chip) => {
+                      const active = threadFilter === chip.key;
+                      if (chip.key !== 'all' && chip.count === 0 && !active) return null;
+                      return (
+                        <button
+                          key={chip.key}
+                          type="button"
+                          onClick={() => setThreadFilter(chip.key)}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#2a2925] border-[#d97757]/45 text-[#f4f2ec]'
+                              : 'bg-transparent border-white/[0.07] text-[#8f8b83] hover:text-[#dcd9d0] hover:bg-white/[0.03]'
+                          }`}
+                        >
+                          <span>{chip.label}</span>
+                          <span className="font-mono text-[10px] opacity-75">{chip.count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Collapsible Status Groups */}
+                <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+                  {visibleSections.length === 0 ? (
+                    <div className="py-10 text-center text-[12px] text-[#76726a]">
+                      Keine passenden Threads gefunden.
+                    </div>
+                  ) : (
+                    visibleSections.map((section) => {
+                      const items = groupedThreads[section.key];
+                      const forceExpand =
+                        threadSearch.trim().length > 0 || threadFilter === section.key;
+                      const isCollapsed = !forceExpand && collapsedGroups[section.key];
+
+                      return (
+                        <div key={section.key} className="space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => toggleGroupCollapsed(section.key)}
+                            className="w-full flex items-center justify-between px-1.5 py-1 rounded-md hover:bg-white/[0.03] transition-colors cursor-pointer"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {isCollapsed ? (
+                                <ChevronRight className="w-3.5 h-3.5 text-[#7c7870] shrink-0" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5 text-[#7c7870] shrink-0" />
+                              )}
+                              <span
+                                className={`text-[11.5px] font-semibold tracking-wide ${section.accentClass}`}
+                              >
+                                {section.label}
+                              </span>
+                              <span className="text-[11px] text-[#76726a] font-mono">
+                                · {items.length}
+                              </span>
+                            </div>
+                            <span className="text-[10.5px] text-[#6d6962]">{section.subtitle}</span>
+                          </button>
+
+                          {!isCollapsed && (
+                            <div className="space-y-1">
+                              {items.map((thread) => {
+                                const isResolved =
+                                  thread.status === 'completed' || thread.status === 'archived';
+                                const isRunning =
+                                  thread.status === 'running' || thread.status === 'queued';
+                                const busy = updatingStatusId === thread.id;
+                                const summaryText =
+                                  thread.statusSummary ||
+                                  (thread.lastError
+                                    ? thread.lastError
+                                    : thread.branchName
+                                      ? `Branch: ${thread.branchName}`
+                                      : THREAD_STATUS_META[thread.status].label);
+
+                                return (
+                                  <div
+                                    key={thread.id}
+                                    onClick={() => onSelectThread(thread.id)}
+                                    role="button"
+                                    tabIndex={0}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        onSelectThread(thread.id);
+                                      }
+                                    }}
+                                    className={`group rounded-xl border px-3 py-2.5 transition-colors cursor-pointer ${
+                                      thread.status === 'waiting_for_user'
+                                        ? 'bg-[#1c1a16] hover:bg-[#23201a] border-[#e0a853]/20 hover:border-[#e0a853]/40'
+                                        : thread.status === 'failed'
+                                          ? 'bg-[#1e1817] hover:bg-[#251d1c] border-[#d9655b]/25 hover:border-[#d9655b]/45'
+                                          : isRunning
+                                            ? 'bg-[#1d1a17] hover:bg-[#24201c] border-[#d97757]/25 hover:border-[#d97757]/45'
+                                            : isResolved
+                                              ? 'bg-[#181816] hover:bg-[#1f1e1c] border-white/[0.05] opacity-80 hover:opacity-100'
+                                              : 'bg-[#1a1917] hover:bg-[#22211e] border-white/[0.07]'
+                                    }`}
+                                  >
+                                    <div className="flex items-start gap-2.5">
+                                      <div className="mt-0.5">
+                                        {renderStatusIcon(thread.status)}
+                                      </div>
+
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span
+                                            className={`text-[13px] font-medium truncate ${
+                                              isResolved ? 'text-[#a8a49b]' : 'text-[#f2f0ea]'
+                                            }`}
+                                          >
+                                            {thread.title}
+                                          </span>
+
+                                          <div className="flex items-center gap-1.5 shrink-0">
+                                            {!isRunning && (
+                                              <button
+                                                type="button"
+                                                disabled={busy}
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  void handleUpdateThreadStatus(
+                                                    thread.id,
+                                                    isResolved ? 'idle' : 'completed',
+                                                  );
+                                                }}
+                                                title={
+                                                  isResolved
+                                                    ? 'Thread wieder öffnen (Inaktiv)'
+                                                    : 'Als gelöst markieren'
+                                                }
+                                                className={`p-1 rounded-md border transition-all cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 ${
+                                                  isResolved
+                                                    ? 'border-white/[0.1] bg-[#242320] text-[#b5b1a8] hover:text-[#f2f0ea]'
+                                                    : 'border-[#5ea87d]/30 bg-[#5ea87d]/12 text-[#74bc91] hover:bg-[#5ea87d]/25'
+                                                }`}
+                                              >
+                                                {isResolved ? (
+                                                  <RotateCcw className="w-3 h-3" />
+                                                ) : (
+                                                  <Check className="w-3 h-3" />
+                                                )}
+                                              </button>
+                                            )}
+                                            <span className="text-[11px] text-[#7c7870] font-mono">
+                                              {formatShortRelativeTime(thread.updatedAt)}
+                                            </span>
+                                          </div>
+                                        </div>
+
+                                        <p className="mt-0.5 text-[11.5px] text-[#8f8b83] truncate">
+                                          {summaryText}
+                                        </p>
+
+                                        {(thread.branchName || thread.totalCostUsd > 0) && (
+                                          <div className="mt-1.5 flex items-center gap-2 text-[10.5px] text-[#76726a]">
+                                            {thread.branchName && (
+                                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-[#5ea87d]/10 text-[#7cc89c] font-mono truncate max-w-[180px]">
+                                                <GitBranch className="w-2.5 h-2.5 shrink-0" />
+                                                <span className="truncate">{thread.branchName}</span>
+                                              </span>
+                                            )}
+                                            {thread.totalCostUsd > 0 && (
+                                              <span className="font-mono text-[#8a867e]">
+                                                {formatUsd(thread.totalCostUsd)}
+                                              </span>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )
           ) : (
+            /* LEVEL 2: THREAD DETAIL INSPECTOR */
             <>
               {/* Thread Sub-Header */}
-              <div className="px-4 py-3 border-b border-white/[0.07] bg-[#191816] shrink-0 space-y-1.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          THREAD_STATUS_META[selectedThread.status].dotClass
-                        }`}
-                      />
-                      <h3 className="text-[14px] font-semibold text-[#f4f2ec] truncate">
-                        {selectedThread.title}
-                      </h3>
-                    </div>
-                    <div className="mt-1 flex items-center gap-2 flex-wrap text-[11px] text-[#7c7870]">
-                      {selectedThread.branchName && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#5ea87d]/12 text-[#7cc89c] font-mono">
-                          <GitBranch className="w-3 h-3" />
-                          {selectedThread.branchName}
-                        </span>
-                      )}
-                      {selectedThread.workingDirectory && (
-                        <span className="font-mono truncate max-w-[320px]">
-                          {selectedThread.workingDirectory}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+              <div className="px-4 py-2.5 border-b border-white/[0.07] bg-[#191816] shrink-0 space-y-2">
+                {/* Back button + Status Action Bar */}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => onSelectThread(null)}
+                    className="inline-flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-md text-[12px] text-[#a8a49b] hover:text-[#f2f0ea] hover:bg-white/[0.05] transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Alle Threads</span>
+                    {counts.total > 1 && (
+                      <span className="text-[10.5px] font-mono text-[#76726a]">
+                        ({counts.total})
+                      </span>
+                    )}
+                  </button>
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {selectedThread.status === 'running' ? (
@@ -422,14 +783,107 @@ export function ThreadInspector({
                         </button>
                       </>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteThread()}
-                        title="Thread & ggf. Worktree löschen"
-                        className="p-1.5 rounded-md text-[#7c7870] hover:text-[#e37d74] hover:bg-[#d9655b]/10 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <>
+                        <select
+                          aria-label="Thread-Status ändern"
+                          value={selectedThread.status}
+                          disabled={updatingStatusId === selectedThread.id}
+                          onChange={(e) =>
+                            void handleUpdateThreadStatus(
+                              selectedThread.id,
+                              e.target.value as ThreadStatus,
+                            )
+                          }
+                          className="bg-[#23221f] border border-white/[0.09] rounded-md px-2 py-1 text-[11px] text-[#d8d5ce] focus:outline-none focus:border-[#d97757]/50 cursor-pointer"
+                        >
+                          <option value="waiting_for_user">Wartet auf dich</option>
+                          <option value="idle">Inaktiv</option>
+                          <option value="completed">Gelöst</option>
+                          <option value="archived">Archiviert</option>
+                          {selectedThread.status === 'failed' && (
+                            <option value="failed">Fehler</option>
+                          )}
+                        </select>
+
+                        {selectedThread.status === 'completed' ||
+                        selectedThread.status === 'archived' ? (
+                          <button
+                            type="button"
+                            disabled={updatingStatusId === selectedThread.id}
+                            onClick={() => void handleUpdateThreadStatus(selectedThread.id, 'idle')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#262522] hover:bg-[#31302c] border border-white/[0.08] text-[#dcd9d0] text-[11.5px] font-medium transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Wieder öffnen
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={updatingStatusId === selectedThread.id}
+                            onClick={() =>
+                              void handleUpdateThreadStatus(selectedThread.id, 'completed')
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#5ea87d]/18 hover:bg-[#5ea87d]/28 border border-[#5ea87d]/35 text-[#86d2a5] text-[11.5px] font-medium transition-colors cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Gelöst
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteThread()}
+                          title="Thread & ggf. Worktree löschen"
+                          className="p-1.5 rounded-md text-[#7c7870] hover:text-[#e37d74] hover:bg-[#d9655b]/10 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Title & Status Badge */}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    {renderStatusIcon(selectedThread.status)}
+                    <h3 className="text-[14px] font-semibold text-[#f4f2ec] truncate flex-1">
+                      {selectedThread.title}
+                    </h3>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium border shrink-0 ${
+                        THREAD_STATUS_META[selectedThread.status].badgeClass
+                      }`}
+                    >
+                      {THREAD_STATUS_META[selectedThread.status].label}
+                    </span>
+                  </div>
+
+                  {selectedThread.status === 'waiting_for_user' && selectedThread.statusSummary && (
+                    <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-[#e0a853]/12 border border-[#e0a853]/28 text-[11.5px] text-[#f3ca82] flex items-start gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#e0a853]" />
+                      <span className="leading-snug">{selectedThread.statusSummary}</span>
+                    </div>
+                  )}
+
+                  {selectedThread.status === 'running' && selectedThread.statusSummary && (
+                    <div className="mt-1.5 text-[11.5px] text-[#e68a6b] flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#d97757] animate-pulse shrink-0" />
+                      <span className="truncate">{selectedThread.statusSummary}</span>
+                    </div>
+                  )}
+
+                  <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[11px] text-[#7c7870]">
+                    {selectedThread.branchName && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#5ea87d]/12 text-[#7cc89c] font-mono">
+                        <GitBranch className="w-3 h-3" />
+                        {selectedThread.branchName}
+                      </span>
+                    )}
+                    {selectedThread.workingDirectory && (
+                      <span className="font-mono truncate max-w-[320px]">
+                        {selectedThread.workingDirectory}
+                      </span>
                     )}
                   </div>
                 </div>

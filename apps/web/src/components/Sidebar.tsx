@@ -44,8 +44,12 @@ export function Sidebar({
   const [search, setSearch] = useState('');
   const [needsYouOnly, setNeedsYouOnly] = useState(false);
 
-  const totalPendingDecisions = useMemo(
-    () => projects.reduce((sum, p) => sum + (p.stats.pendingDecisions ?? 0), 0),
+  const totalNeedsYou = useMemo(
+    () =>
+      projects.reduce(
+        (sum, p) => sum + (p.stats.pendingDecisions ?? 0) + (p.stats.waitingThreads ?? 0),
+        0,
+      ),
     [projects],
   );
 
@@ -75,7 +79,7 @@ export function Sidebar({
     const selected = project.id === selectedProjectId;
     const hasGit = project.targets.some((t) => t.kind === 'git_repo');
     const isRunning = project.stats.runningThreads > 0;
-    const pendingCount = project.stats.pendingDecisions ?? 0;
+    const attentionCount = (project.stats.pendingDecisions ?? 0) + (project.stats.waitingThreads ?? 0);
 
     return (
       <button
@@ -100,9 +104,12 @@ export function Sidebar({
           <div className="flex items-center justify-between gap-1.5">
             <span className="truncate text-[13px] font-medium leading-tight">{project.name}</span>
             <div className="flex items-center gap-1 shrink-0">
-              {pendingCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[#e0a853]/20 text-[#e6ba6c] text-[10px] font-semibold">
-                  {pendingCount}
+              {attentionCount > 0 && (
+                <span
+                  title={`${attentionCount} wartet auf deine Rückmeldung`}
+                  className="px-1.5 py-0.2 rounded-full bg-[#e0a853]/20 text-[#e6ba6c] text-[10px] font-semibold"
+                >
+                  {attentionCount}
                 </span>
               )}
               {project.pinned && <Pin className="w-3 h-3 text-[#76726a]" />}
@@ -115,10 +122,10 @@ export function Sidebar({
                 {project.stats.runningThreads} aktiv
               </span>
             )}
-            {pendingCount > 0 && (
-              <span className="text-[#e0a853] font-medium">{pendingCount} wartet</span>
+            {attentionCount > 0 && (
+              <span className="text-[#e0a853] font-medium">{attentionCount} wartet</span>
             )}
-            {!isRunning && pendingCount === 0 && (
+            {!isRunning && attentionCount === 0 && (
               <span>
                 {project.stats.totalThreads}{' '}
                 {project.stats.totalThreads === 1 ? 'Thread' : 'Threads'}
@@ -212,12 +219,12 @@ export function Sidebar({
           </span>
           <span
             className={`px-1.5 py-0.5 rounded text-[10.5px] font-mono ${
-              totalPendingDecisions > 0
+              totalNeedsYou > 0
                 ? 'bg-[#e0a853]/25 text-[#f4d498] font-semibold'
                 : 'bg-white/[0.06] text-[#7c7870]'
             }`}
           >
-            {totalPendingDecisions}
+            {totalNeedsYou}
           </span>
         </button>
       </div>
