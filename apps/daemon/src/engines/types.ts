@@ -13,6 +13,8 @@ export interface EngineTurnRequest {
   mcpServers?: Record<string, unknown>;
   allowedTools?: string[];
   disallowedTools?: string[];
+  maxTurns?: number;
+  maxBudgetUsd?: number;
   abortSignal?: AbortSignal;
 }
 

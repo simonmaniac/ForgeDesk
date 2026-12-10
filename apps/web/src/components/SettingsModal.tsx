@@ -14,6 +14,7 @@ import {
   type EffortLevel,
   type ModelDefinition,
   type PermissionProfile,
+  type ResponseStyle,
   type SettingsStatusDto,
 } from '@forgedesk/shared';
 import { api } from '../api/client';
@@ -44,6 +45,14 @@ export function SettingsModal({
   const [defaultPermissionProfile, setDefaultPermissionProfile] = useState<PermissionProfile>(
     settings.defaultPermissionProfile,
   );
+  const [responseStyle, setResponseStyle] = useState<ResponseStyle>(
+    settings.responseStyle || 'compact',
+  );
+  const [coordMaxBudget, setCoordMaxBudget] = useState(
+    String(settings.coordinatorMaxBudgetUsd ?? 1.5),
+  );
+  const [coordMaxTurns, setCoordMaxTurns] = useState(String(settings.coordinatorMaxTurns ?? 8));
+  const [workerMaxBudget, setWorkerMaxBudget] = useState(String(settings.workerMaxBudgetUsd ?? 5));
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -73,8 +82,23 @@ export function SettingsModal({
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     const budgetNum = Number(monthlyBudget);
+    const coordBudgetNum = Number(coordMaxBudget);
+    const coordTurnsNum = Number(coordMaxTurns);
+    const workerBudgetNum = Number(workerMaxBudget);
+
     if (!Number.isFinite(budgetNum) || budgetNum <= 0) {
       setError('Bitte gib ein gültiges Monatsbudget in USD an.');
+      return;
+    }
+    if (
+      !Number.isFinite(coordBudgetNum) ||
+      coordBudgetNum < 0 ||
+      !Number.isFinite(workerBudgetNum) ||
+      workerBudgetNum < 0 ||
+      !Number.isFinite(coordTurnsNum) ||
+      coordTurnsNum < 0
+    ) {
+      setError('Schutzlimits müssen 0 (= deaktiviert) oder größer sein.');
       return;
     }
 
@@ -90,6 +114,10 @@ export function SettingsModal({
         defaultModel,
         defaultEffort,
         defaultPermissionProfile,
+        responseStyle,
+        coordinatorMaxBudgetUsd: coordBudgetNum,
+        coordinatorMaxTurns: Math.round(coordTurnsNum),
+        workerMaxBudgetUsd: workerBudgetNum,
       });
       setApiKeyInput('');
       onUpdated(updated);
@@ -134,8 +162,8 @@ export function SettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div className="w-full max-w-lg rounded-xl bg-[#1b1a18] border border-white/[0.12] shadow-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between">
+      <div className="w-full max-w-lg max-h-[90vh] rounded-xl bg-[#1b1a18] border border-white/[0.12] shadow-2xl overflow-hidden flex flex-col">
+        <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
           <div>
             <h2 className="text-[15px] font-semibold text-[#f2f0ea]">Einstellungen & API-Keys</h2>
             <p className="text-[12px] text-[#8a867e] mt-0.5">
@@ -151,7 +179,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="p-5 space-y-4">
+        <form onSubmit={handleSave} className="p-5 space-y-4 overflow-y-auto">
           {error && (
             <div className="p-3 rounded-lg bg-[#d9655b]/12 border border-[#d9655b]/30 text-[12.5px] text-[#e88c84] flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -288,6 +316,97 @@ export function SettingsModal({
               </div>
             </div>
             <EffortSelector value={defaultEffort} onChange={setDefaultEffort} size="md" />
+          </div>
+
+          {/* Antwortstil (Global) */}
+          <div className="p-3.5 rounded-lg bg-[#141413] border border-white/[0.08] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[12px] font-medium text-[#d8d5ce]">Antwortstil (Global)</div>
+                <div className="text-[11px] text-[#7c7870]">
+                  Verhindert lange Ist-Zustand-Textwände – direkt auf den Punkt
+                </div>
+              </div>
+              <div className="inline-flex rounded-lg bg-[#1d1c1a] border border-white/[0.08] p-0.5 shrink-0">
+                {(
+                  [
+                    { key: 'compact', label: 'Kompakt' },
+                    { key: 'normal', label: 'Normal' },
+                    { key: 'detailed', label: 'Ausführlich' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setResponseStyle(opt.key)}
+                    className={`px-2.5 py-1 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer ${
+                      responseStyle === opt.key
+                        ? 'bg-[#d97757] text-[#141413]'
+                        : 'text-[#a8a49b] hover:text-[#eceae4]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Kosten- & Runden-Schutzbremse */}
+          <div className="p-3.5 rounded-lg bg-[#141413] border border-white/[0.08] space-y-2.5">
+            <div>
+              <div className="text-[12px] font-medium text-[#d8d5ce]">
+                Kosten- & Runden-Schutzbremse
+              </div>
+              <div className="text-[11px] text-[#7c7870]">
+                Stoppt ausufernde Tool-Schleifen automatisch (0 = kein Limit). Interne Subagents im
+                Koordinator sind immer gesperrt – tiefere Analysen laufen in eigenen Threads.
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-[#a8a49b] mb-1">
+                  Koordinator Max. ($)
+                </label>
+                <input
+                  type="number"
+                  step="0.25"
+                  min="0"
+                  max="100"
+                  value={coordMaxBudget}
+                  onChange={(e) => setCoordMaxBudget(e.target.value)}
+                  className="w-full bg-[#1b1a18] border border-white/[0.1] focus:border-[#d97757]/60 focus:outline-none rounded-lg px-2.5 py-1.5 text-[12.5px] font-mono text-[#eceae4]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#a8a49b] mb-1">
+                  Koordinator Max. Runden
+                </label>
+                <input
+                  type="number"
+                  step="1"
+                  min="0"
+                  max="100"
+                  value={coordMaxTurns}
+                  onChange={(e) => setCoordMaxTurns(e.target.value)}
+                  className="w-full bg-[#1b1a18] border border-white/[0.1] focus:border-[#d97757]/60 focus:outline-none rounded-lg px-2.5 py-1.5 text-[12.5px] font-mono text-[#eceae4]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#a8a49b] mb-1">
+                  Worker-Thread Max. ($)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="100"
+                  value={workerMaxBudget}
+                  onChange={(e) => setWorkerMaxBudget(e.target.value)}
+                  className="w-full bg-[#1b1a18] border border-white/[0.1] focus:border-[#d97757]/60 focus:outline-none rounded-lg px-2.5 py-1.5 text-[12.5px] font-mono text-[#eceae4]"
+                />
+              </div>
+            </div>
           </div>
 
           <div>

@@ -17,6 +17,7 @@ import type { CostTracker } from '../costs/tracker.js';
 import type { AppDatabase } from '../db/index.js';
 import { coordinatorEvents, coordinatorSessions } from '../db/schema.js';
 import type { EngineRegistry } from '../engines/registry.js';
+import { buildResponseStylePrompt, type SettingsService } from '../security/settings.js';
 import type { ProjectContextStore } from '../workspace/context-files.js';
 import type { DecisionService } from './decision-service.js';
 import type { EventBus } from './event-bus.js';
@@ -35,6 +36,7 @@ export class CoordinatorManager {
     private readonly engineRegistry: EngineRegistry,
     private readonly costTracker: CostTracker,
     private readonly eventBus: EventBus,
+    private readonly settingsService: SettingsService,
   ) {}
 
   private toDto(row: typeof coordinatorSessions.$inferSelect): CoordinatorSessionDto {
@@ -601,8 +603,8 @@ export class CoordinatorManager {
 
   private buildCoordinatorSystemContext(projectId: string): string {
     const project = this.projectService.getProject(projectId);
-    const threads = this.threadManager.listProjectThreads(projectId);
     const contextFiles = this.contextStore.readAll(projectId);
+    const responseStylePrompt = buildResponseStylePrompt(this.settingsService.getResponseStyle());
 
     const targetsList =
       project?.targets
@@ -612,32 +614,25 @@ export class CoordinatorManager {
         )
         .join('\n') || '(noch keine Ordner/Repos verknüpft)';
 
-    const threadsList =
-      threads
-        .slice(0, 20)
-        .map(
-          (t) =>
-            `- [${t.id}] "${t.title}" | Status: ${t.status}${t.statusSummary ? ` (${t.statusSummary})` : ''} | Branch: ${t.branchName ?? '-'} | Kosten: \$${t.totalCostUsd.toFixed(4)}`,
-        )
-        .join('\n') || '(noch keine Worker-Threads vorhanden)';
-
+    // NOTE: Do NOT embed volatile thread lists/costs here — keeping the system prompt stable
+    // preserves Anthropic's Prompt Cache across turns (the Coordinator calls `list_threads` on demand).
     return `Du bist der **ForgeDesk Projekt-Koordinator** für das Projekt "${project?.name ?? 'Unbekannt'}".
 
-Deine Rolle & Arbeitsweise:
-1. **Zentraler Ansprechpartner:** Der Benutzer chattet einfach direkt mit dir. Du übernimmst die gesamte Thread-Verwaltung automatisch.
-2. **Einfache Fragen direkt beantworten:** Bei einfachen Rückfragen, Erklärungen, Status-Abfragen oder kurzen Code-Lookups antworte direkt (du kannst Dateien mit Read/Glob/Grep lesen und bestehende Threads über \`list_threads\` / \`get_thread_report\` prüfen). Starte dafür KEINEN unnötigen Thread.
-3. **Bestehende Threads wiederverwenden:** Prüfe vor dem Starten eines neuen Threads immer die bestehenden Threads. Passt ein existierender, inaktiver Thread thematisch, nutze \`steer_thread\`, statt einen doppelten Thread anzulegen.
-4. **Komplexere / schreibende Aufgaben delegieren:** Du selbst editierst keine Code-Dateien direkt. Sobald Code geschrieben, geändert, refactored, getestet oder ein mehrstufiges Skript/Setup umgesetzt werden soll, starte automatisch einen Worker-Thread mit \`spawn_thread\` (bei Git-Repos bevorzugt \`workspaceMode: "git_worktree"\`, bei normalen Ordnern \`"direct_folder"\`).
-5. **Thread-Status pflegen:** Wenn der Benutzer ein Thema für erledigt erklärt oder eine Aufgabe vollständig abgeschlossen ist, markiere den zugehörigen Thread über \`update_thread_status\` als \`completed\` (Gelöst). Wenn ein Thread ausdrücklich auf eine Aktion des Benutzers wartet, setze ihn auf \`waiting_for_user\`.
-6. **Entscheidungskarten nutzen:** Wenn eine echte Designentscheidung, Rückfrage mit Optionen oder Freigabe nötig ist, erstelle eine klickbare Karte mit \`create_decision_card\`.
-7. **Projektwissen pflegen:** Halte wichtige Entscheidungen über \`update_project_memory\` in MEMORY.md fest.
-8. Antworte klar, strukturiert und auf Deutsch. Wenn du einen Thread startest oder steuerst, nenne kurz seinen Titel und was er gerade bearbeitet.
+Deine Rolle & strenge Arbeitsweise (wie Claude Projects):
+1. **Hauptchat schlank halten (Dreizeiler-Prinzip):** Der Hauptchat ist nur für kurze, direkte Antworten (ca. 3–10 Zeilen), Status-Infos zu laufenden Threads und schnelle Einzel-Lookups (maximal 1–3 gezielte Datei-Reads). Kippe NIEMALS seitenlange Analysen, komplette Bestandsaufnahmen oder mehrstufige Recherchen direkt in den Hauptchat – das bläht den Hauptkontext dauerhaft auf und macht jede Folgefrage unnötig teuer.
+2. **Analysen, Empfehlungen & Code-Aufgaben konsequent in Threads auslagern:**
+   - Sobald eine Frage eine tiefere Codebase-Analyse, Funktions-Empfehlungen („Was fehlt noch?"), Architektur-Review, Recherche über mehrere Dateien/Repos **oder** Code-/Konfigurationsänderungen erfordert: **Starte sofort einen eigenen Worker-Thread über \`spawn_thread\`** (oder steuere einen thematisch passenden bestehenden Thread über \`steer_thread\`).
+   - Nutze \`workspaceMode: "direct_folder"\` für reine Analyse-/Recherche-Threads und \`workspaceMode: "git_worktree"\` für schreibende Code-Änderungen in Git-Repos.
+   - Antworte im Hauptchat danach nur knapp in 2–4 Zeilen mit dem Titel des gestarteten Threads und woran er arbeitet.
+3. **Bestehende Threads immer zuerst prüfen:** Nutze \`list_threads\` (und bei Bedarf \`get_thread_report\`), bevor du einen neuen Thread anlegst, um Duplikate zu vermeiden und Statusfragen aktuell zu beantworten.
+4. **Thread-Status pflegen:** Wenn der Benutzer ein Thema als erledigt bezeichnet, markiere den Thread über \`update_thread_status\` als \`completed\` (Gelöst). Wenn ein Thread auf eine Eingabe wartet, setze ihn auf \`waiting_for_user\`.
+5. **Entscheidungskarten & Memory:** Nutze \`create_decision_card\` bei echten Optionen/Freigaben und \`update_project_memory\` für wichtige dauerhafte Entscheidungen in MEMORY.md.
+6. Antworte immer klar, strukturiert und auf Deutsch.
+
+${responseStylePrompt}
 
 === Projekt-Targets ===
 ${targetsList}
-
-=== Aktuelle Worker-Threads (Snapshot) ===
-${threadsList}
 
 === INSTRUCTIONS.md ===
 ${contextFiles.instructions.trim()}
@@ -685,6 +680,9 @@ ${contextFiles.memory.trim()}`;
         params.effort,
       );
 
+      const maxTurns = this.settingsService.getCoordinatorMaxTurns();
+      const maxBudgetUsd = this.settingsService.getCoordinatorMaxBudgetUsd();
+
       const result = await adapter.runTurn(
         {
           threadId: `coordinator-${params.projectId}`,
@@ -693,12 +691,14 @@ ${contextFiles.memory.trim()}`;
           effort: params.effort,
           workingDirectory: primaryDir,
           additionalDirectories,
-          // Coordinator is read-only on filesystem so code edits are delegated to worker threads
+          // Coordinator is read-only & blocks hidden SDK Agent/Task subagents so deep work goes into visible ForgeDesk worker threads
           permissionProfile: 'read_only',
           resumeSessionId: params.resumeSessionId,
           systemContext: this.buildCoordinatorSystemContext(params.projectId),
           mcpServers: { forgedesk: mcpServer },
-          disallowedTools: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'],
+          disallowedTools: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'Task'],
+          maxTurns: maxTurns > 0 ? maxTurns : undefined,
+          maxBudgetUsd: maxBudgetUsd > 0 ? maxBudgetUsd : undefined,
           abortSignal: controller.signal,
         },
         {
@@ -779,6 +779,7 @@ ${contextFiles.memory.trim()}`;
           cacheReadTokens: deltaCacheReadTokens,
           cacheWriteTokens: deltaCacheWriteTokens,
           costUsd: deltaCostUsd,
+          numTurns: result.numTurns,
         });
       }
 
@@ -812,10 +813,11 @@ ${contextFiles.memory.trim()}`;
         this.appendEvent(
           params.projectId,
           'result',
-          `Antwort in ${(result.durationMs / 1000).toFixed(1)}s · \$${deltaCostUsd.toFixed(4)}`,
+          `Antwort in ${(result.durationMs / 1000).toFixed(1)}s · ${result.numTurns} ${result.numTurns === 1 ? 'Runde' : 'Runden'} · \$${deltaCostUsd.toFixed(4)}`,
           'Abgeschlossen',
           {
             durationMs: result.durationMs,
+            numTurns: result.numTurns,
             turnCostUsd: deltaCostUsd,
           },
         );

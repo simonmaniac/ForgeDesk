@@ -119,6 +119,7 @@ export interface UsageLogRow {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   costUsd: number;
+  numTurns: number;
   createdAt: string;
 }
 

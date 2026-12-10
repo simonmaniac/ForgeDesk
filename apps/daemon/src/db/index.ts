@@ -139,6 +139,7 @@ CREATE TABLE IF NOT EXISTS usage_logs (
   cache_read_tokens INTEGER NOT NULL DEFAULT 0,
   cache_write_tokens INTEGER NOT NULL DEFAULT 0,
   cost_usd REAL NOT NULL DEFAULT 0,
+  num_turns INTEGER NOT NULL DEFAULT 1,
   month_key TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -176,6 +177,7 @@ export function openDatabase(dbPath: string): DatabaseHandle {
   ensureColumn(sqlite, 'projects', 'default_effort', "TEXT NOT NULL DEFAULT 'medium'");
   ensureColumn(sqlite, 'threads', 'effort', "TEXT NOT NULL DEFAULT 'medium'");
   ensureColumn(sqlite, 'threads', 'status_summary', 'TEXT');
+  ensureColumn(sqlite, 'usage_logs', 'num_turns', 'INTEGER NOT NULL DEFAULT 1');
 
   // Recover any stale running states after daemon restart
   sqlite

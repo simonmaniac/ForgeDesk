@@ -5,6 +5,7 @@ import {
   EFFORT_LEVELS,
   ENGINE_IDS,
   PERMISSION_PROFILES,
+  RESPONSE_STYLES,
   TARGET_KINDS,
   THREAD_STATUSES,
   WORKSPACE_MODES,
@@ -12,6 +13,7 @@ import {
   type EngineId,
   type ModelDefinition,
   type PermissionProfile,
+  type ResponseStyle,
   type TargetKind,
   type ThreadStatus,
   type WorkspaceMode,
@@ -89,6 +91,10 @@ export const updateSettingsSchema = z.object({
   defaultModel: z.string().trim().min(1).optional(),
   defaultEffort: z.enum(EFFORT_LEVELS).optional(),
   defaultPermissionProfile: z.enum(PERMISSION_PROFILES).optional(),
+  responseStyle: z.enum(RESPONSE_STYLES).optional(),
+  coordinatorMaxBudgetUsd: z.number().min(0).max(100).optional(),
+  workerMaxBudgetUsd: z.number().min(0).max(100).optional(),
+  coordinatorMaxTurns: z.number().int().min(0).max(100).optional(),
 });
 
 export const validatePathSchema = z.object({
@@ -284,6 +290,10 @@ export interface SettingsStatusDto {
   defaultModel: string;
   defaultEffort: EffortLevel;
   defaultPermissionProfile: PermissionProfile;
+  responseStyle: ResponseStyle;
+  coordinatorMaxBudgetUsd: number;
+  workerMaxBudgetUsd: number;
+  coordinatorMaxTurns: number;
   dataDir: string;
   platform: string;
 }

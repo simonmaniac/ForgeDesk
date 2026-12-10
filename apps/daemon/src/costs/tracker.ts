@@ -18,6 +18,7 @@ export interface UsageLogRowDto {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   costUsd: number;
+  numTurns: number;
   createdAt: string;
 }
 
@@ -31,6 +32,7 @@ export interface UsageLogEntryInput {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   costUsd: number;
+  numTurns?: number;
 }
 
 export function getCurrentMonthKey(date = new Date()): string {
@@ -60,6 +62,7 @@ export class CostTracker {
         cacheReadTokens: Math.max(0, Math.round(input.cacheReadTokens)),
         cacheWriteTokens: Math.max(0, Math.round(input.cacheWriteTokens)),
         costUsd: Math.max(0, Number(input.costUsd.toFixed(6))),
+        numTurns: Math.max(1, Math.round(input.numTurns ?? 1)),
         monthKey: getCurrentMonthKey(now),
         createdAt: now.toISOString(),
       })
@@ -143,6 +146,7 @@ export class CostTracker {
         cacheReadTokens: usageLogs.cacheReadTokens,
         cacheWriteTokens: usageLogs.cacheWriteTokens,
         costUsd: usageLogs.costUsd,
+        numTurns: usageLogs.numTurns,
         createdAt: usageLogs.createdAt,
       })
       .from(usageLogs)
@@ -156,6 +160,7 @@ export class CostTracker {
       ...r,
       threadTitle: r.threadTitle ?? null,
       costUsd: Number(r.costUsd.toFixed(6)),
+      numTurns: Number(r.numTurns ?? 1),
     }));
   }
 }

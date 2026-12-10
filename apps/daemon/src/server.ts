@@ -77,6 +77,7 @@ export async function createDaemonServer(
     eventBus,
     contextStore,
     worktreeManager,
+    settingsService,
   );
   const coordinatorManager = new CoordinatorManager(
     dbHandle.db,
@@ -87,6 +88,7 @@ export async function createDaemonServer(
     engineRegistry,
     costTracker,
     eventBus,
+    settingsService,
   );
 
   const app = Fastify({

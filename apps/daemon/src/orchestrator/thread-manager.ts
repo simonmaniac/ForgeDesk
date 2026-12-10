@@ -19,6 +19,7 @@ import type { CostTracker } from '../costs/tracker.js';
 import type { AppDatabase } from '../db/index.js';
 import { decisionCards, projectTargets, threadEvents, threads } from '../db/schema.js';
 import type { EngineRegistry } from '../engines/registry.js';
+import { buildResponseStylePrompt, type SettingsService } from '../security/settings.js';
 import type { ProjectContextStore } from '../workspace/context-files.js';
 import type { GitWorktreeManager } from '../workspace/worktree.js';
 import type { EventBus } from './event-bus.js';
@@ -105,6 +106,7 @@ export class ThreadManager {
     private readonly eventBus: EventBus,
     private readonly contextStore: ProjectContextStore,
     private readonly worktreeManager: GitWorktreeManager,
+    private readonly settingsService: SettingsService,
   ) {}
 
   private toDto(row: typeof threads.$inferSelect): ThreadDto {
@@ -509,7 +511,9 @@ export class ThreadManager {
         .join('\n');
 
       const contextFiles = this.contextStore.readAll(params.projectId);
-      const contextSections: string[] = [];
+      const contextSections: string[] = [
+        buildResponseStylePrompt(this.settingsService.getResponseStyle()),
+      ];
       if (contextFiles.instructions.trim()) {
         contextSections.push(`=== INSTRUCTIONS.md ===\n${contextFiles.instructions.trim()}`);
       }
@@ -521,6 +525,7 @@ export class ThreadManager {
       }
 
       const systemContext = contextSections.length > 0 ? contextSections.join('\n\n') : undefined;
+      const workerMaxBudgetUsd = this.settingsService.getWorkerMaxBudgetUsd();
 
       const result = await adapter.runTurn(
         {
@@ -533,6 +538,7 @@ export class ThreadManager {
           permissionProfile: params.permissionProfile,
           resumeSessionId: params.resumeSessionId,
           systemContext,
+          maxBudgetUsd: workerMaxBudgetUsd > 0 ? workerMaxBudgetUsd : undefined,
           abortSignal: controller.signal,
         },
         {
@@ -645,6 +651,7 @@ export class ThreadManager {
           cacheReadTokens: deltaCacheReadTokens,
           cacheWriteTokens: deltaCacheWriteTokens,
           costUsd: deltaCostUsd,
+          numTurns: result.numTurns,
         });
       }
 
@@ -700,7 +707,7 @@ export class ThreadManager {
         this.appendEvent(
           params.threadId,
           'result',
-          `Turn abgeschlossen in ${(result.durationMs / 1000).toFixed(1)}s · \$${deltaCostUsd.toFixed(4)} (${deltaInputTokens.toLocaleString('de-DE')} in / ${deltaOutputTokens.toLocaleString('de-DE')} out / ${deltaCacheReadTokens.toLocaleString('de-DE')} cache)`,
+          `Turn abgeschlossen in ${(result.durationMs / 1000).toFixed(1)}s · ${result.numTurns} ${result.numTurns === 1 ? 'Runde' : 'Runden'} · \$${deltaCostUsd.toFixed(4)} (${deltaInputTokens.toLocaleString('de-DE')} in / ${deltaOutputTokens.toLocaleString('de-DE')} out / ${deltaCacheReadTokens.toLocaleString('de-DE')} cache)`,
           'Turn abgeschlossen',
           {
             durationMs: result.durationMs,

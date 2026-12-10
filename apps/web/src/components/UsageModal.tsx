@@ -109,6 +109,7 @@ export function UsageModal({ usage, onClose }: UsageModalProps) {
                     <th className="px-3 py-2 font-medium">Zeit</th>
                     <th className="px-3 py-2 font-medium">Projekt / Ziel</th>
                     <th className="px-3 py-2 font-medium">Modell</th>
+                    <th className="px-3 py-2 font-medium text-right">Runden</th>
                     <th className="px-3 py-2 font-medium text-right">In</th>
                     <th className="px-3 py-2 font-medium text-right">Out</th>
                     <th className="px-3 py-2 font-medium text-right text-[#e0a853]">Cache Write</th>
@@ -130,6 +131,13 @@ export function UsageModal({ usage, onClose }: UsageModalProps) {
                         {row.threadTitle ? `${row.projectName} · ${row.threadTitle}` : `${row.projectName} (Koordinator)`}
                       </td>
                       <td className="px-3 py-2 text-[#a8a49b] whitespace-nowrap">{row.model}</td>
+                      <td
+                        className={`px-3 py-2 text-right whitespace-nowrap ${
+                          row.numTurns >= 10 ? 'text-[#e0a853] font-semibold' : 'text-[#9d988f]'
+                        }`}
+                      >
+                        {row.numTurns}
+                      </td>
                       <td className="px-3 py-2 text-right text-[#d8d5ce]">
                         {formatTokens(row.inputTokens)}
                       </td>

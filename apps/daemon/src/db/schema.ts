@@ -132,6 +132,7 @@ export const usageLogs = sqliteTable('usage_logs', {
   cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
   cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
   costUsd: real('cost_usd').notNull().default(0),
+  numTurns: integer('num_turns').notNull().default(1),
   monthKey: text('month_key').notNull(),
   createdAt: text('created_at').notNull(),
 });

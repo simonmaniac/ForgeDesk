@@ -5,6 +5,14 @@ export const EFFORT_LEVELS = ['low', 'medium', 'high'] as const;
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 export const DEFAULT_EFFORT: EffortLevel = 'medium';
 
+export const RESPONSE_STYLES = ['compact', 'normal', 'detailed'] as const;
+export type ResponseStyle = (typeof RESPONSE_STYLES)[number];
+export const DEFAULT_RESPONSE_STYLE: ResponseStyle = 'compact';
+
+export const DEFAULT_COORDINATOR_MAX_BUDGET_USD = 1.5;
+export const DEFAULT_WORKER_MAX_BUDGET_USD = 5.0;
+export const DEFAULT_COORDINATOR_MAX_TURNS = 8;
+
 export const PERMISSION_PROFILES = [
   'read_only',
   'safe_auto',

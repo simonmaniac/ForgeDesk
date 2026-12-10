@@ -206,6 +206,9 @@ export class ClaudeAgentAdapter implements AgentEngineAdapter {
       mcpServers: request.mcpServers as Options['mcpServers'],
       allowedTools: request.allowedTools,
       disallowedTools: request.disallowedTools,
+      maxTurns: request.maxTurns && request.maxTurns > 0 ? request.maxTurns : undefined,
+      maxBudgetUsd:
+        request.maxBudgetUsd && request.maxBudgetUsd > 0 ? request.maxBudgetUsd : undefined,
       permissionMode:
         request.permissionProfile === 'full_auto'
           ? 'bypassPermissions'
@@ -324,7 +327,11 @@ export class ClaudeAgentAdapter implements AgentEngineAdapter {
           ? res.is_error
             ? res.result || 'Anthropic API meldete einen Fehler.'
             : undefined
-          : res.errors?.join('\n') || `Ausführung beendet mit Status: ${res.subtype}`;
+          : res.subtype === 'error_max_budget_usd'
+            ? `Kosten-Schutzlimit (\$${request.maxBudgetUsd?.toFixed(2) ?? '?'}) für diese Anfrage erreicht – Ausführung sicher gestoppt. Du kannst das Limit in den Einstellungen (Zahnrad unten links) anpassen oder die Aufgabe in einen Worker-Thread auslagern.`
+            : res.subtype === 'error_max_turns'
+              ? `Runden-Schutzlimit (${request.maxTurns ?? '?'} Tool-Runden) erreicht – Ausführung sicher gestoppt. Starte für größere Analysen oder Aufgaben am besten einen Worker-Thread oder erhöhe das Limit in den Einstellungen.`
+              : res.errors?.join('\n') || `Ausführung beendet mit Status: ${res.subtype}`;
 
       if (res.subtype === 'success' && res.result && !finalText) {
         finalText = res.result;

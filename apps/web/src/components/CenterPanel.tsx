@@ -28,6 +28,7 @@ import type {
   EffortLevel,
   ModelDefinition,
   ProjectDto,
+  ResponseStyle,
   SettingsStatusDto,
 } from '@forgedesk/shared';
 import { api } from '../api/client';
@@ -36,6 +37,14 @@ import { DecisionCard } from './DecisionCard';
 import { EffortSelector } from './EffortSelector';
 import { formatUsd, PERMISSION_PROFILE_META } from './format';
 import { MarkdownContent } from './MarkdownContent';
+
+const RESPONSE_STYLE_LABEL: Record<ResponseStyle, string> = {
+  compact: 'Kompakt',
+  normal: 'Normal',
+  detailed: 'Ausführlich',
+};
+
+const RESPONSE_STYLE_ORDER: ResponseStyle[] = ['compact', 'normal', 'detailed'];
 
 interface CenterPanelProps {
   project: ProjectDto | null;
@@ -46,6 +55,7 @@ interface CenterPanelProps {
   decisions: DecisionCardDto[];
   models: ModelDefinition[];
   settings: SettingsStatusDto | null;
+  onSettingsUpdated: (next: SettingsStatusDto) => void;
   onSelectThread: (threadId: string) => void;
   onDecisionUpdated: (card: DecisionCardDto) => void;
   onCoordinatorUpdated: (session: CoordinatorSessionDto) => void;
@@ -67,6 +77,7 @@ export function CenterPanel({
   decisions,
   models,
   settings,
+  onSettingsUpdated,
   onSelectThread,
   onDecisionUpdated,
   onCoordinatorUpdated,
@@ -552,6 +563,26 @@ export function CenterPanel({
                 onChange={setSelectedEffort}
                 disabled={isRunning}
               />
+
+              {settings && (
+                <button
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => {
+                    const curr = settings.responseStyle || 'compact';
+                    const nextIdx = (RESPONSE_STYLE_ORDER.indexOf(curr) + 1) % RESPONSE_STYLE_ORDER.length;
+                    const nextStyle = RESPONSE_STYLE_ORDER[nextIdx]!;
+                    void api.updateSettings({ responseStyle: nextStyle }).then(onSettingsUpdated);
+                  }}
+                  title="Antwortstil umschalten (Kompakt / Normal / Ausführlich) – gilt global für Koordinator & Threads"
+                  className="px-2 py-1 rounded-md bg-[#141413] hover:bg-[#262522] border border-white/[0.09] text-[11px] text-[#b5b1a8] hover:text-[#f2f0ea] disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  Stil:{' '}
+                  <span className="text-[#e68a6b] font-medium">
+                    {RESPONSE_STYLE_LABEL[settings.responseStyle || 'compact']}
+                  </span>
+                </button>
+              )}
             </div>
 
             {isRunning ? (

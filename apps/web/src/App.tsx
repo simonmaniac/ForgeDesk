@@ -503,6 +503,7 @@ export function App() {
         decisions={selectedDecisions}
         models={models}
         settings={settings}
+        onSettingsUpdated={setSettings}
         onSelectThread={(threadId) => {
           setSelectedThreadId(threadId);
           setRightTab('threads');

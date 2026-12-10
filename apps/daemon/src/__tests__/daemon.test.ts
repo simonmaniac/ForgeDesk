@@ -325,6 +325,15 @@ describe('ForgeDesk Daemon Core', () => {
     expect(mockAdapter.calls).toHaveLength(1);
     expect(mockAdapter.calls[0]?.effort).toBe('low');
     expect(mockAdapter.calls[0]?.mcpServers).toBeDefined();
+    expect(mockAdapter.calls[0]?.disallowedTools).toContain('Agent');
+    expect(mockAdapter.calls[0]?.disallowedTools).toContain('Task');
+    expect(mockAdapter.calls[0]?.maxTurns).toBe(8);
+    expect(mockAdapter.calls[0]?.maxBudgetUsd).toBe(1.5);
+    expect(mockAdapter.calls[0]?.systemContext).toContain('Antwortstil: KOMPAKT');
+
+    const usageLogsRes = await ctx.app.inject({ method: 'GET', url: '/api/usage/logs' });
+    expect(usageLogsRes.statusCode).toBe(200);
+    expect(usageLogsRes.json().logs[0]?.numTurns).toBe(1);
 
     // Create & resolve a Decision Card
     const card = ctx.decisionService.createCard({
