@@ -21,6 +21,7 @@ import {
   Square,
   Terminal,
   Trash2,
+  User,
 } from 'lucide-react';
 import {
   PERMISSION_PROFILES,
@@ -483,16 +484,20 @@ export function ThreadInspector({
 
                   if (event.type === 'user_message') {
                     return (
-                      <div
-                        key={event.id}
-                        className="rounded-xl bg-[#242320] border border-white/[0.08] px-3.5 py-2.5"
-                      >
-                        <div className="flex items-center justify-between text-[10.5px] text-[#8f8b83] mb-1">
-                          <span className="font-medium text-[#d97757]">Auftrag</span>
-                          <span>{event.title ?? 'Nachricht'}</span>
-                        </div>
-                        <div className="text-[13px] text-[#f2f0ea] whitespace-pre-wrap break-words">
-                          {event.content}
+                      <div key={event.id} className="flex justify-end">
+                        <div className="max-w-[90%] rounded-2xl rounded-tr-sm bg-[#2d201a] border border-[#d97757]/30 border-r-[3px] border-r-[#d97757] px-3.5 py-2.5 shadow-sm">
+                          <div className="flex items-center justify-between gap-3 text-[10.5px] mb-1">
+                            <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-[#f0a084]">
+                              <User className="w-3 h-3" />
+                              Du
+                            </span>
+                            <span className="text-[#c99b88] text-[10px]">
+                              {event.title ?? 'Nachricht'}
+                            </span>
+                          </div>
+                          <div className="text-[13px] text-[#faf7f2] whitespace-pre-wrap break-words leading-relaxed">
+                            {event.content}
+                          </div>
                         </div>
                       </div>
                     );

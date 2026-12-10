@@ -19,6 +19,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  User,
 } from 'lucide-react';
 import type {
   CoordinatorEventDto,
@@ -384,8 +385,12 @@ export function CenterPanel({
               if (event.type === 'user_message') {
                 return (
                   <div key={event.id} className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[#262420] border border-white/[0.08] px-4 py-2.5">
-                      <div className="text-[13.5px] text-[#f5f3ee] whitespace-pre-wrap break-words">
+                    <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[#2d201a] border border-[#d97757]/30 border-r-[3px] border-r-[#d97757] px-4 py-3 shadow-sm">
+                      <div className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#f0a084] mb-1">
+                        <User className="w-3 h-3" />
+                        <span>Du</span>
+                      </div>
+                      <div className="text-[13.5px] text-[#faf7f2] whitespace-pre-wrap break-words leading-relaxed">
                         {event.content}
                       </div>
                     </div>
