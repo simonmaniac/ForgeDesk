@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Building2,
   CheckCircle2,
   FolderGit2,
   FolderOpen,
@@ -10,6 +11,7 @@ import {
   Lock,
   RefreshCw,
   Search,
+  User,
   X,
 } from 'lucide-react';
 import { api, type GitHubRepo, type GitHubStatus } from '../api/client';
@@ -27,6 +29,7 @@ export function GitHubRepoModal({ onSelected, onClose }: GitHubRepoModalProps) {
   const [repos, setRepos] = useState<GitHubRepo[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [selectedOwner, setSelectedOwner] = useState<string>('all');
   const [selectedRepo, setSelectedRepo] = useState<GitHubRepo | null>(null);
   const [baseDir, setBaseDir] = useState<string>(
     () => window.localStorage.getItem(STORAGE_BASE_DIR_KEY) || '',
@@ -69,15 +72,33 @@ export function GitHubRepoModal({ onSelected, onClose }: GitHubRepoModalProps) {
     void loadGitHub();
   }, []);
 
+  const owners = useMemo(() => {
+    const map = new Map<string, { login: string; type: 'User' | 'Organization'; count: number }>();
+    for (const r of repos) {
+      const owner = r.owner || r.nameWithOwner.split('/')[0] || '';
+      if (!owner) continue;
+      const existing = map.get(owner);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(owner, { login: owner, type: r.ownerType, count: 1 });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [repos]);
+
   const filteredRepos = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return repos;
-    return repos.filter(
-      (r) =>
+    return repos.filter((r) => {
+      if (selectedOwner !== 'all' && r.owner !== selectedOwner) return false;
+      if (!q) return true;
+      return (
         r.nameWithOwner.toLowerCase().includes(q) ||
-        r.description.toLowerCase().includes(q),
-    );
-  }, [repos, search]);
+        r.owner.toLowerCase().includes(q) ||
+        r.description.toLowerCase().includes(q)
+      );
+    });
+  }, [repos, search, selectedOwner]);
 
   const handlePickBaseDir = async () => {
     setPickingBaseDir(true);
@@ -219,22 +240,60 @@ export function GitHubRepoModal({ onSelected, onClose }: GitHubRepoModalProps) {
             </div>
           ) : (
             <>
-              {/* Search Bar */}
-              <div className="px-4 py-3 border-b border-white/[0.08] bg-[#161614] flex items-center gap-3">
-                <div className="relative flex-1">
-                  <Search className="w-3.5 h-3.5 text-[#7c7870] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    autoFocus
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="GitHub-Repositories durchsuchen…"
-                    className="w-full bg-[#1f1e1c] border border-white/[0.09] focus:border-[#d97757]/55 focus:outline-none rounded-lg pl-8 pr-3 py-1.5 text-[12.5px] text-[#eceae4] placeholder:text-[#6d6962]"
-                  />
+              {/* Search Bar + Owner/Org Filter */}
+              <div className="px-4 py-3 border-b border-white/[0.08] bg-[#161614] space-y-2.5">
+                <div className="flex items-center gap-3">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-[#7c7870] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      autoFocus
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="GitHub-Repositories & Organisationen durchsuchen…"
+                      className="w-full bg-[#1f1e1c] border border-white/[0.09] focus:border-[#d97757]/55 focus:outline-none rounded-lg pl-8 pr-3 py-1.5 text-[12.5px] text-[#eceae4] placeholder:text-[#6d6962]"
+                    />
+                  </div>
+                  <span className="text-[11.5px] text-[#7c7870] shrink-0">
+                    {filteredRepos.length} Repos
+                  </span>
                 </div>
-                <span className="text-[11.5px] text-[#7c7870] shrink-0">
-                  {filteredRepos.length} Repos
-                </span>
+
+                {owners.length > 1 && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOwner('all')}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                        selectedOwner === 'all'
+                          ? 'bg-[#d97757]/20 text-[#f1a186] border border-[#d97757]/40'
+                          : 'bg-[#22211e] hover:bg-[#2c2b27] text-[#a8a49b] border border-white/[0.06]'
+                      }`}
+                    >
+                      Alle ({repos.length})
+                    </button>
+                    {owners.map((o) => (
+                      <button
+                        key={o.login}
+                        type="button"
+                        onClick={() => setSelectedOwner(o.login)}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                          selectedOwner === o.login
+                            ? 'bg-[#d97757]/20 text-[#f1a186] border border-[#d97757]/40'
+                            : 'bg-[#22211e] hover:bg-[#2c2b27] text-[#a8a49b] border border-white/[0.06]'
+                        }`}
+                      >
+                        {o.type === 'Organization' ? (
+                          <Building2 className="w-3 h-3 text-[#8db3d9]" />
+                        ) : (
+                          <User className="w-3 h-3 text-[#9b978e]" />
+                        )}
+                        <span>{o.login}</span>
+                        <span className="text-[#7c7870]">({o.count})</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {error && (

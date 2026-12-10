@@ -62,6 +62,8 @@ export interface GitHubStatus {
 export interface GitHubRepo {
   name: string;
   nameWithOwner: string;
+  owner: string;
+  ownerType: 'User' | 'Organization';
   description: string;
   url: string;
   isPrivate: boolean;

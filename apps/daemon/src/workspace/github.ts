@@ -16,6 +16,8 @@ export interface GitHubStatusDto {
 export interface GitHubRepoDto {
   name: string;
   nameWithOwner: string;
+  owner: string;
+  ownerType: 'User' | 'Organization';
   description: string;
   url: string;
   isPrivate: boolean;
@@ -27,6 +29,20 @@ export interface GitHubCloneResultDto {
   repoSlug: string;
   targetPath: string;
   alreadyExisted: boolean;
+}
+
+interface RawRestRepo {
+  name: string;
+  full_name: string;
+  owner?: {
+    login?: string;
+    type?: string;
+  } | null;
+  description?: string | null;
+  html_url: string;
+  private?: boolean;
+  default_branch?: string | null;
+  updated_at?: string;
 }
 
 interface RawGhRepo {
@@ -78,44 +94,147 @@ export async function getGitHubStatus(): Promise<GitHubStatusDto> {
   }
 }
 
-export async function listGitHubRepos(search?: string, limit = 100): Promise<GitHubRepoDto[]> {
-  const { stdout } = await execFileAsync(
-    'gh',
-    [
-      'repo',
-      'list',
-      '--limit',
-      String(Math.min(Math.max(limit, 1), 200)),
-      '--json',
-      'name,nameWithOwner,description,url,isPrivate,defaultBranchRef,updatedAt',
-    ],
-    {
+function mapRestRepo(repo: RawRestRepo): GitHubRepoDto {
+  const owner = repo.owner?.login || repo.full_name.split('/')[0] || '';
+  const ownerType = repo.owner?.type === 'Organization' ? 'Organization' : 'User';
+  return {
+    name: repo.name,
+    nameWithOwner: repo.full_name,
+    owner,
+    ownerType,
+    description: repo.description ?? '',
+    url: repo.html_url,
+    isPrivate: Boolean(repo.private),
+    defaultBranch: repo.default_branch ?? null,
+    updatedAt: repo.updated_at ?? new Date().toISOString(),
+  };
+}
+
+export async function listGitHubRepos(search?: string, limit = 300): Promise<GitHubRepoDto[]> {
+  const repoMap = new Map<string, GitHubRepoDto>();
+
+  // 1. Primary: GitHub REST /user/repos includes personal repos, collaborator repos, AND all organization repos
+  try {
+    const { stdout } = await execFileAsync(
+      'gh',
+      [
+        'api',
+        'user/repos?affiliation=owner,collaborator,organization_member&sort=updated&per_page=100',
+        '--paginate',
+        '--slurp',
+      ],
+      {
+        encoding: 'utf8',
+        timeout: 20_000,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+    );
+
+    const parsed = JSON.parse(stdout) as RawRestRepo[][] | RawRestRepo[];
+    const flat: RawRestRepo[] = Array.isArray(parsed[0])
+      ? (parsed as RawRestRepo[][]).flat()
+      : (parsed as RawRestRepo[]);
+
+    for (const r of flat) {
+      if (r?.full_name) {
+        repoMap.set(r.full_name.toLowerCase(), mapRestRepo(r));
+      }
+    }
+  } catch {
+    // Fallback to gh repo list below if REST call fails
+  }
+
+  // 2. Also query explicit organizations (in case an org repo wasn't included in /user/repos)
+  try {
+    const { stdout: orgsOut } = await execFileAsync('gh', ['api', 'user/orgs?per_page=100'], {
       encoding: 'utf8',
-      timeout: 15_000,
-      maxBuffer: 4 * 1024 * 1024,
-    },
-  );
+      timeout: 10_000,
+    });
+    const orgs = JSON.parse(orgsOut) as Array<{ login?: string }>;
+    await Promise.all(
+      orgs
+        .map((o) => o.login)
+        .filter((login): login is string => Boolean(login))
+        .map(async (orgLogin) => {
+          try {
+            const { stdout: orgReposOut } = await execFileAsync(
+              'gh',
+              ['api', `orgs/${orgLogin}/repos?sort=updated&per_page=100`, '--paginate', '--slurp'],
+              {
+                encoding: 'utf8',
+                timeout: 15_000,
+                maxBuffer: 8 * 1024 * 1024,
+              },
+            );
+            const parsed = JSON.parse(orgReposOut) as RawRestRepo[][] | RawRestRepo[];
+            const flat: RawRestRepo[] = Array.isArray(parsed[0])
+              ? (parsed as RawRestRepo[][]).flat()
+              : (parsed as RawRestRepo[]);
+            for (const r of flat) {
+              if (r?.full_name) {
+                repoMap.set(r.full_name.toLowerCase(), {
+                  ...mapRestRepo(r),
+                  owner: r.owner?.login || orgLogin,
+                  ownerType: 'Organization',
+                });
+              }
+            }
+          } catch {
+            // Skip org if token lacks read:org permission for it
+          }
+        }),
+    );
+  } catch {
+    // Ignore org list errors
+  }
 
-  const raw = JSON.parse(stdout) as RawGhRepo[];
+  // 3. Fallback if map is still empty
+  if (repoMap.size === 0) {
+    const { stdout } = await execFileAsync(
+      'gh',
+      [
+        'repo',
+        'list',
+        '--limit',
+        String(Math.min(Math.max(limit, 1), 200)),
+        '--json',
+        'name,nameWithOwner,description,url,isPrivate,defaultBranchRef,updatedAt',
+      ],
+      {
+        encoding: 'utf8',
+        timeout: 15_000,
+        maxBuffer: 4 * 1024 * 1024,
+      },
+    );
+    const raw = JSON.parse(stdout) as RawGhRepo[];
+    for (const repo of raw) {
+      const owner = repo.nameWithOwner.split('/')[0] || '';
+      repoMap.set(repo.nameWithOwner.toLowerCase(), {
+        name: repo.name,
+        nameWithOwner: repo.nameWithOwner,
+        owner,
+        ownerType: 'User',
+        description: repo.description ?? '',
+        url: repo.url,
+        isPrivate: Boolean(repo.isPrivate),
+        defaultBranch: repo.defaultBranchRef?.name ?? null,
+        updatedAt: repo.updatedAt ?? new Date().toISOString(),
+      });
+    }
+  }
+
   const q = search?.trim().toLowerCase() ?? '';
-
-  return raw
-    .map((repo) => ({
-      name: repo.name,
-      nameWithOwner: repo.nameWithOwner,
-      description: repo.description ?? '',
-      url: repo.url,
-      isPrivate: Boolean(repo.isPrivate),
-      defaultBranch: repo.defaultBranchRef?.name ?? null,
-      updatedAt: repo.updatedAt ?? new Date().toISOString(),
-    }))
+  return Array.from(repoMap.values())
     .filter((repo) => {
       if (!q) return true;
       return (
         repo.nameWithOwner.toLowerCase().includes(q) ||
+        repo.owner.toLowerCase().includes(q) ||
         repo.description.toLowerCase().includes(q)
       );
-    });
+    })
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, limit);
 }
 
 export async function cloneGitHubRepo(params: {
