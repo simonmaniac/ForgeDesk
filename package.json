@@ -1,0 +1,22 @@
+{
+  "name": "forgedesk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lokaler KI-Projekt-Orchestrator (BYOK Multi-Agent Control Plane)",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @forgedesk/shared build && pnpm --parallel --stream --filter @forgedesk/daemon --filter @forgedesk/web dev",
+    "dev:daemon": "pnpm --filter @forgedesk/shared build && pnpm --filter @forgedesk/daemon dev",
+    "dev:web": "pnpm --filter @forgedesk/shared build && pnpm --filter @forgedesk/web dev",
+    "build": "pnpm --filter @forgedesk/shared build && pnpm --filter @forgedesk/daemon build && pnpm --filter @forgedesk/web build",
+    "typecheck": "pnpm --filter @forgedesk/shared typecheck && pnpm --filter @forgedesk/daemon typecheck && pnpm --filter @forgedesk/web typecheck",
+    "test": "pnpm --filter @forgedesk/shared build && pnpm --filter @forgedesk/daemon test"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}
