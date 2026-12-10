@@ -297,7 +297,7 @@ export function GitHubRepoModal({ onSelected, onClose }: GitHubRepoModalProps) {
               </div>
 
               {error && (
-                <div className="mx-4 mt-3 p-2.5 rounded-lg bg-[#d9655b]/12 border border-[#d9655b]/30 text-[12px] text-[#e88c84]">
+                <div className="mx-4 mt-3 p-2.5 rounded-lg bg-[#d9655b]/12 border border-[#d9655b]/30 text-[12px] font-mono text-[#e88c84] whitespace-pre-wrap break-words max-h-36 overflow-y-auto shrink-0">
                   {error}
                 </div>
               )}

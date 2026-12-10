@@ -237,6 +237,21 @@ export async function listGitHubRepos(search?: string, limit = 300): Promise<Git
     .slice(0, limit);
 }
 
+function extractExecError(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const e = err as { stderr?: string; stdout?: string; message?: string; killed?: boolean; signal?: string };
+    const stderr = (e.stderr ?? '').trim();
+    const stdout = (e.stdout ?? '').trim();
+    if (e.killed) {
+      return `Zeitüberschreitung beim Klonen (Timeout). ${stderr || stdout}`.trim();
+    }
+    if (stderr) return stderr;
+    if (stdout) return stdout;
+    if (e.message) return e.message;
+  }
+  return String(err);
+}
+
 export async function cloneGitHubRepo(params: {
   repoSlug: string;
   baseDir: string;
@@ -266,15 +281,72 @@ export async function cloneGitHubRepo(params: {
     );
   }
 
-  await execFileAsync('gh', ['repo', 'clone', repoSlug, targetPath], {
-    encoding: 'utf8',
-    timeout: 120_000,
-    maxBuffer: 8 * 1024 * 1024,
-  });
-
-  return {
-    repoSlug,
-    targetPath,
-    alreadyExisted: false,
+  const cloneEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
   };
+
+  const cleanupPartial = () => {
+    try {
+      if (fs.existsSync(targetPath)) {
+        fs.rmSync(targetPath, { recursive: true, force: true });
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  };
+
+  // Attempt 1: gh repo clone with core.longpaths=true (crucial for .NET/Windows repos)
+  try {
+    await execFileAsync(
+      'gh',
+      ['repo', 'clone', repoSlug, targetPath, '--', '-c', 'core.longpaths=true'],
+      {
+        encoding: 'utf8',
+        timeout: 300_000,
+        maxBuffer: 16 * 1024 * 1024,
+        env: cloneEnv,
+      },
+    );
+    return {
+      repoSlug,
+      targetPath,
+      alreadyExisted: false,
+    };
+  } catch (firstErr) {
+    const firstDetail = extractExecError(firstErr);
+    cleanupPartial();
+
+    // Attempt 2: Configure gh as git credential helper and retry via HTTPS (handles missing git auth or unconfigured SSH keys)
+    try {
+      await execFileAsync('gh', ['auth', 'setup-git'], {
+        encoding: 'utf8',
+        timeout: 15_000,
+        env: cloneEnv,
+      }).catch(() => {});
+
+      await execFileAsync(
+        'git',
+        ['clone', '-c', 'core.longpaths=true', `https://github.com/${repoSlug}.git`, targetPath],
+        {
+          encoding: 'utf8',
+          timeout: 300_000,
+          maxBuffer: 16 * 1024 * 1024,
+          env: cloneEnv,
+        },
+      );
+      return {
+        repoSlug,
+        targetPath,
+        alreadyExisted: false,
+      };
+    } catch (secondErr) {
+      cleanupPartial();
+      const secondDetail = extractExecError(secondErr);
+      throw new Error(
+        `Klonen von ${repoSlug} fehlgeschlagen:\n${secondDetail || firstDetail}`,
+      );
+    }
+  }
 }
