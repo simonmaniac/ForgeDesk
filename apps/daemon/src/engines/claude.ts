@@ -1,11 +1,13 @@
+import fs from 'node:fs';
 import {
   query,
   type CanUseTool,
   type Options,
   type SDKMessage,
   type SDKResultMessage,
+  type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { calculateTokenCostUsd } from '@forgedesk/shared';
+import { calculateTokenCostUsd, type AttachmentDto } from '@forgedesk/shared';
 import type { LocalKeyStore } from '../security/keystore.js';
 import { evaluateToolPermission } from '../security/permission-gate.js';
 import type {
@@ -17,6 +19,83 @@ import type {
 } from './types.js';
 
 const MAX_TOOL_OUTPUT_CHARS = 24_000;
+const MAX_INLINE_IMAGE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_INLINE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+
+function buildSdkPrompt(
+  prompt: string,
+  attachments: AttachmentDto[] | undefined,
+  sessionId: string | null,
+): string | AsyncIterable<SDKUserMessage> {
+  if (!attachments || attachments.length === 0) {
+    return prompt;
+  }
+
+  const attachmentNotes = attachments
+    .map(
+      (a) =>
+        `- ${a.fileName} (${a.mimeType}, ${(a.size / 1024).toFixed(1)} KB) -> lokaler Pfad: ${a.localPath}`,
+    )
+    .join('\n');
+
+  const enrichedText = `${prompt}\n\n[Angehängte Dateien – direkt lokal lesbar mit Read]:\n${attachmentNotes}`;
+
+  const imageBlocks: Array<{
+    type: 'image';
+    source: {
+      type: 'base64';
+      media_type: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+      data: string;
+    };
+  }> = [];
+
+  for (const att of attachments) {
+    const normalizedMime = att.mimeType === 'image/jpg' ? 'image/jpeg' : att.mimeType;
+    if (
+      att.isImage &&
+      ALLOWED_INLINE_IMAGE_MIMES.has(normalizedMime) &&
+      att.size <= MAX_INLINE_IMAGE_BYTES &&
+      fs.existsSync(att.localPath)
+    ) {
+      try {
+        const data = fs.readFileSync(att.localPath).toString('base64');
+        imageBlocks.push({
+          type: 'image',
+          source: {
+            type: 'base64',
+            media_type: normalizedMime as 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif',
+            data,
+          },
+        });
+      } catch {
+        // Fallback to local path reference in enrichedText
+      }
+    }
+  }
+
+  if (imageBlocks.length === 0) {
+    return enrichedText;
+  }
+
+  async function* singleMultimodalMessage(): AsyncGenerator<SDKUserMessage, void, unknown> {
+    yield {
+      type: 'user',
+      session_id: sessionId ?? '',
+      parent_tool_use_id: null,
+      message: {
+        role: 'user',
+        content: [...imageBlocks, { type: 'text', text: enrichedText }],
+      },
+    };
+  }
+
+  return singleMultimodalMessage();
+}
 
 function truncateOutput(text: string): string {
   if (text.length <= MAX_TOOL_OUTPUT_CHARS) {
@@ -238,8 +317,10 @@ export class ClaudeAgentAdapter implements AgentEngineAdapter {
     let resultMessage: SDKResultMessage | null = null;
     const seenToolUseIds = new Set<string>();
 
+    const sdkPrompt = buildSdkPrompt(request.prompt, request.attachments, sessionId);
+
     const sdkQuery = query({
-      prompt: request.prompt,
+      prompt: sdkPrompt,
       options,
     });
 

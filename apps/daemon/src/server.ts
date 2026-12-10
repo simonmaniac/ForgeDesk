@@ -17,6 +17,7 @@ import { ProjectService } from './orchestrator/project-service.js';
 import { ThreadManager } from './orchestrator/thread-manager.js';
 import { LocalKeyStore } from './security/keystore.js';
 import { SettingsService } from './security/settings.js';
+import { AttachmentStore } from './workspace/attachments.js';
 import { ProjectContextStore } from './workspace/context-files.js';
 import { GitWorktreeManager } from './workspace/worktree.js';
 
@@ -30,6 +31,7 @@ export interface DaemonServerContext {
   engineRegistry: EngineRegistry;
   modelCatalog: ModelCatalogService;
   contextStore: ProjectContextStore;
+  attachmentStore: AttachmentStore;
   worktreeManager: GitWorktreeManager;
   eventBus: EventBus;
   projectService: ProjectService;
@@ -57,6 +59,7 @@ export async function createDaemonServer(
   const engineRegistry = new EngineRegistry();
   const modelCatalog = new ModelCatalogService(keyStore);
   const contextStore = new ProjectContextStore(config.dataDir);
+  const attachmentStore = new AttachmentStore(config.dataDir);
   const worktreeManager = new GitWorktreeManager(config.dataDir);
 
   if (options?.adapters && options.adapters.length > 0) {
@@ -78,6 +81,7 @@ export async function createDaemonServer(
     contextStore,
     worktreeManager,
     settingsService,
+    attachmentStore,
   );
   const coordinatorManager = new CoordinatorManager(
     dbHandle.db,
@@ -89,10 +93,12 @@ export async function createDaemonServer(
     costTracker,
     eventBus,
     settingsService,
+    attachmentStore,
   );
 
   const app = Fastify({
     logger: options?.logger ?? false,
+    bodyLimit: 25 * 1024 * 1024,
   });
 
   await app.register(cors, {
@@ -107,6 +113,7 @@ export async function createDaemonServer(
     coordinatorManager,
     decisionService,
     contextStore,
+    attachmentStore,
     costTracker,
     settingsService,
     engineRegistry,
@@ -132,6 +139,7 @@ export async function createDaemonServer(
     engineRegistry,
     modelCatalog,
     contextStore,
+    attachmentStore,
     worktreeManager,
     eventBus,
     projectService,

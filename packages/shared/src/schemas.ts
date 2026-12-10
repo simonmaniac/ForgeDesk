@@ -46,6 +46,24 @@ export const createTargetSchema = z.object({
   isDefault: z.boolean().optional().default(false),
 });
 
+export const attachmentSchema = z.object({
+  id: z.string().trim().min(1),
+  projectId: z.string().trim().min(1),
+  storedName: z.string().trim().min(1),
+  fileName: z.string().trim().min(1).max(260),
+  mimeType: z.string().trim().min(1).max(160),
+  size: z.number().int().min(0),
+  localPath: z.string().trim().min(1),
+  previewUrl: z.string().trim().min(1),
+  isImage: z.boolean(),
+});
+
+export const uploadAttachmentSchema = z.object({
+  fileName: z.string().trim().min(1).max(260),
+  mimeType: z.string().trim().min(1).max(160).optional().default('application/octet-stream'),
+  base64Data: z.string().min(1),
+});
+
 export const createThreadSchema = z.object({
   title: z.string().trim().min(1, 'Titel darf nicht leer sein').max(200),
   prompt: z.string().trim().min(1, 'Prompt darf nicht leer sein'),
@@ -55,12 +73,14 @@ export const createThreadSchema = z.object({
   engine: z.enum(ENGINE_IDS).optional(),
   model: z.string().trim().min(1).optional(),
   effort: z.enum(EFFORT_LEVELS).optional(),
+  attachments: z.array(attachmentSchema).max(10).optional(),
 });
 
 export const steerThreadSchema = z.object({
   prompt: z.string().trim().min(1, 'Nachricht darf nicht leer sein'),
   model: z.string().trim().min(1).optional(),
   effort: z.enum(EFFORT_LEVELS).optional(),
+  attachments: z.array(attachmentSchema).max(10).optional(),
 });
 
 export const updateThreadSchema = z.object({
@@ -73,6 +93,7 @@ export const coordinatorMessageSchema = z.object({
   prompt: z.string().trim().min(1, 'Nachricht darf nicht leer sein'),
   model: z.string().trim().min(1).optional(),
   effort: z.enum(EFFORT_LEVELS).optional(),
+  attachments: z.array(attachmentSchema).max(10).optional(),
 });
 
 export const decisionOptionSchema = z.object({
@@ -119,6 +140,8 @@ export interface TestKeyResultDto {
   models: ModelDefinition[];
 }
 
+export type AttachmentDto = z.infer<typeof attachmentSchema>;
+export type UploadAttachmentInput = z.infer<typeof uploadAttachmentSchema>;
 export type CreateProjectInput = z.infer<typeof createProjectSchema>;
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
 export type CloneProjectInput = z.infer<typeof cloneProjectSchema>;

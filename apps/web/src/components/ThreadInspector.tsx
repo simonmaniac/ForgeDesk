@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -18,6 +27,7 @@ import {
   GitBranch,
   Github,
   Loader2,
+  Paperclip,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -33,6 +43,7 @@ import {
 } from 'lucide-react';
 import {
   PERMISSION_PROFILES,
+  type AttachmentDto,
   type EffortLevel,
   type ModelDefinition,
   type PermissionProfile,
@@ -45,6 +56,12 @@ import {
 } from '@forgedesk/shared';
 import { api, type PathValidationResult } from '../api/client';
 import { ActivityGroup, groupEventsForDisplay } from './ActivityGroup';
+import {
+  ComposerAttachments,
+  extractAttachmentsFromMetadata,
+  MessageAttachments,
+  uploadFilesToProject,
+} from './AttachmentList';
 import { EffortSelector } from './EffortSelector';
 import { FolderPickerModal } from './FolderPickerModal';
 import {
@@ -94,6 +111,9 @@ export function ThreadInspector({
   onProjectUpdated,
 }: ThreadInspectorProps) {
   const [steerPrompt, setSteerPrompt] = useState('');
+  const [steerAttachments, setSteerAttachments] = useState<AttachmentDto[]>([]);
+  const [steerUploading, setSteerUploading] = useState(false);
+  const [steerDragOver, setSteerDragOver] = useState(false);
   const [steerModel, setSteerModel] = useState('');
   const [steerEffort, setSteerEffort] = useState<EffortLevel>('medium');
   const [steering, setSteering] = useState(false);
@@ -131,12 +151,14 @@ export function ThreadInspector({
   const [contextSavedMsg, setContextSavedMsg] = useState<string | null>(null);
 
   const streamEndRef = useRef<HTMLDivElement | null>(null);
+  const steerFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (selectedThread) {
       setSteerModel(selectedThread.model);
       setSteerEffort(selectedThread.effort || 'medium');
       setSteerError(null);
+      setSteerAttachments([]);
     }
   }, [selectedThread?.id, selectedThread?.model, selectedThread?.effort]);
 
@@ -178,19 +200,63 @@ export function ThreadInspector({
 
   const groupedBlocks = useMemo(() => groupEventsForDisplay(events), [events]);
 
+  const handleSteerAttachFiles = async (fileList: File[]) => {
+    if (!project || fileList.length === 0) return;
+    setSteerUploading(true);
+    setSteerError(null);
+    try {
+      const uploaded = await uploadFilesToProject(project.id, fileList.slice(0, 6));
+      setSteerAttachments((prev) => [...prev, ...uploaded].slice(0, 10));
+    } catch (err) {
+      setSteerError(err instanceof Error ? err.message : 'Anhang konnte nicht hochgeladen werden.');
+    } finally {
+      setSteerUploading(false);
+    }
+  };
+
+  const handleSteerPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const files: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void handleSteerAttachFiles(files);
+    }
+  };
+
+  const handleSteerDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setSteerDragOver(false);
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length > 0) {
+      void handleSteerAttachFiles(files);
+    }
+  };
+
   const handleSteer = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (!selectedThread || !steerPrompt.trim()) return;
+    if (!selectedThread || (!steerPrompt.trim() && steerAttachments.length === 0) || steerUploading) {
+      return;
+    }
+
+    const finalPrompt = steerPrompt.trim() || 'Siehe angehängte Datei(en).';
 
     setSteering(true);
     setSteerError(null);
     try {
       await api.steerThread(selectedThread.id, {
-        prompt: steerPrompt.trim(),
+        prompt: finalPrompt,
         model: steerModel || selectedThread.model,
         effort: steerEffort,
+        attachments: steerAttachments.length > 0 ? steerAttachments : undefined,
       });
       setSteerPrompt('');
+      setSteerAttachments([]);
     } catch (err) {
       setSteerError(err instanceof Error ? err.message : 'Steuerung fehlgeschlagen.');
     } finally {
@@ -987,6 +1053,7 @@ export function ThreadInspector({
                   const { event } = block;
 
                   if (event.type === 'user_message') {
+                    const msgAttachments = extractAttachmentsFromMetadata(event.metadata);
                     return (
                       <div key={event.id} className="flex justify-end">
                         <div className="max-w-[90%] rounded-2xl rounded-tr-sm bg-[#2d201a] border border-[#d97757]/30 border-r-[3px] border-r-[#d97757] px-3.5 py-2.5 shadow-sm">
@@ -1002,6 +1069,7 @@ export function ThreadInspector({
                           <div className="text-[13px] text-[#faf7f2] whitespace-pre-wrap break-words leading-relaxed">
                             {event.content}
                           </div>
+                          <MessageAttachments attachments={msgAttachments} />
                         </div>
                       </div>
                     );
@@ -1087,23 +1155,70 @@ export function ThreadInspector({
                   </div>
                 )}
 
-                <div className="rounded-xl bg-[#141413] border border-white/[0.1] focus-within:border-[#d97757]/55 transition-colors">
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setSteerDragOver(true);
+                  }}
+                  onDragLeave={() => setSteerDragOver(false)}
+                  onDrop={handleSteerDrop}
+                  className={`rounded-xl bg-[#141413] border transition-colors ${
+                    steerDragOver
+                      ? 'border-[#d97757] bg-[#1f1a16]'
+                      : 'border-white/[0.1] focus-within:border-[#d97757]/55'
+                  }`}
+                >
+                  <ComposerAttachments
+                    attachments={steerAttachments}
+                    onRemove={(id) =>
+                      setSteerAttachments((prev) => prev.filter((a) => a.id !== id))
+                    }
+                  />
+
                   <textarea
                     id="input-steer-thread"
                     rows={2}
                     value={steerPrompt}
                     onChange={(e) => setSteerPrompt(e.target.value)}
                     onKeyDown={handleSteerKeyDown}
+                    onPaste={handleSteerPaste}
                     disabled={selectedThread.status === 'running'}
                     placeholder={
                       selectedThread.status === 'running'
                         ? 'Thread läuft… (Stopp zum Abbrechen)'
-                        : 'Diesen Thread direkt steuern… (Enter zum Senden)'
+                        : 'Thread steuern oder Screenshot einfügen (Strg+V / Drag & Drop)…'
                     }
                     className="w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[12.5px] text-[#f2f0ea] placeholder:text-[#6d6962] focus:outline-none disabled:opacity-50"
                   />
+
+                  <input
+                    ref={steerFileInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      e.target.value = '';
+                      if (files.length > 0) void handleSteerAttachFiles(files);
+                    }}
+                  />
+
                   <div className="px-2.5 pb-2 flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        disabled={selectedThread.status === 'running' || steerUploading}
+                        onClick={() => steerFileInputRef.current?.click()}
+                        title="Screenshot oder Datei anhängen (oder per Strg+V / Drag & Drop)"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#1d1c1a] hover:bg-[#262522] border border-white/[0.08] text-[11px] text-[#b5b1a8] hover:text-[#f2f0ea] disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        {steerUploading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#d97757]" />
+                        ) : (
+                          <Paperclip className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+
                       <select
                         value={steerModel}
                         onChange={(e) => setSteerModel(e.target.value)}
@@ -1131,7 +1246,10 @@ export function ThreadInspector({
                       id="btn-steer-thread"
                       type="submit"
                       disabled={
-                        steering || selectedThread.status === 'running' || !steerPrompt.trim()
+                        steering ||
+                        steerUploading ||
+                        selectedThread.status === 'running' ||
+                        (!steerPrompt.trim() && steerAttachments.length === 0)
                       }
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d97757] hover:bg-[#e48667] disabled:opacity-40 text-[#141413] text-[12px] font-semibold transition-colors cursor-pointer"
                     >

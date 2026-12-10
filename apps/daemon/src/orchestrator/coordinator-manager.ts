@@ -7,6 +7,7 @@ import { z } from 'zod';
 import {
   EFFORT_LEVELS,
   WORKSPACE_MODES,
+  type AttachmentDto,
   type CoordinatorEventDto,
   type CoordinatorMessageInput,
   type CoordinatorSessionDto,
@@ -18,6 +19,7 @@ import type { AppDatabase } from '../db/index.js';
 import { coordinatorEvents, coordinatorSessions } from '../db/schema.js';
 import type { EngineRegistry } from '../engines/registry.js';
 import { buildResponseStylePrompt, type SettingsService } from '../security/settings.js';
+import type { AttachmentStore } from '../workspace/attachments.js';
 import type { ProjectContextStore } from '../workspace/context-files.js';
 import type { DecisionService } from './decision-service.js';
 import type { EventBus } from './event-bus.js';
@@ -37,6 +39,7 @@ export class CoordinatorManager {
     private readonly costTracker: CostTracker,
     private readonly eventBus: EventBus,
     private readonly settingsService: SettingsService,
+    private readonly attachmentStore: AttachmentStore,
   ) {}
 
   private toDto(row: typeof coordinatorSessions.$inferSelect): CoordinatorSessionDto {
@@ -205,11 +208,15 @@ export class CoordinatorManager {
     this.appendEvent(projectId, 'user_message', input.prompt, 'Du', {
       model,
       effort,
+      ...(input.attachments && input.attachments.length > 0
+        ? { attachments: input.attachments }
+        : {}),
     });
 
     void this.executeCoordinatorTurn({
       projectId,
       prompt: input.prompt,
+      attachments: input.attachments,
       model,
       effort,
       resumeSessionId: session.externalSessionId,
@@ -644,6 +651,7 @@ ${contextFiles.memory.trim()}`;
   private async executeCoordinatorTurn(params: {
     projectId: string;
     prompt: string;
+    attachments?: AttachmentDto[];
     model: string;
     effort: EffortLevel;
     resumeSessionId: string | null;
@@ -673,6 +681,11 @@ ${contextFiles.memory.trim()}`;
         .filter((t) => t.path !== primaryDir)
         .map((t) => t.path);
 
+      const uploadsDir = this.attachmentStore.getProjectUploadsDir(params.projectId);
+      if (fs.existsSync(uploadsDir) && !additionalDirectories.includes(uploadsDir)) {
+        additionalDirectories.push(uploadsDir);
+      }
+
       const adapter = this.engineRegistry.get(project.defaultEngine);
       const mcpServer = this.createCoordinatorMcpServer(
         params.projectId,
@@ -687,6 +700,7 @@ ${contextFiles.memory.trim()}`;
         {
           threadId: `coordinator-${params.projectId}`,
           prompt: params.prompt,
+          attachments: params.attachments,
           model: params.model,
           effort: params.effort,
           workingDirectory: primaryDir,

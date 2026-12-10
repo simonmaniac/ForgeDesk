@@ -1,8 +1,15 @@
-import type { EffortLevel, EngineId, PermissionProfile, ThreadEventType } from '@forgedesk/shared';
+import type {
+  AttachmentDto,
+  EffortLevel,
+  EngineId,
+  PermissionProfile,
+  ThreadEventType,
+} from '@forgedesk/shared';
 
 export interface EngineTurnRequest {
   threadId: string;
   prompt: string;
+  attachments?: AttachmentDto[];
   model: string;
   effort?: EffortLevel;
   workingDirectory: string;

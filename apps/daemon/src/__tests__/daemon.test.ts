@@ -310,13 +310,38 @@ describe('ForgeDesk Daemon Core', () => {
     expect(instrRes.statusCode).toBe(200);
     expect(instrRes.json().instructions).toContain('TypeScript strict');
 
-    // Send Coordinator message with effort='low'
+    // Upload a tiny PNG screenshot attachment and attach it to the Coordinator message
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII=';
+    const uploadRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/projects/${project.id}/attachments`,
+      payload: {
+        fileName: 'fehler-screenshot.png',
+        mimeType: 'image/png',
+        base64Data: tinyPngBase64,
+      },
+    });
+    expect(uploadRes.statusCode).toBe(201);
+    const attachment = uploadRes.json();
+    expect(attachment.isImage).toBe(true);
+    expect(attachment.previewUrl).toContain('/api/attachments/');
+
+    const fetchAttRes = await ctx.app.inject({
+      method: 'GET',
+      url: attachment.previewUrl,
+    });
+    expect(fetchAttRes.statusCode).toBe(200);
+    expect(fetchAttRes.headers['content-type']).toBe('image/png');
+
+    // Send Coordinator message with effort='low' + attachment
     const msgRes = await ctx.app.inject({
       method: 'POST',
       url: `/api/projects/${project.id}/coordinator/message`,
       payload: {
         prompt: 'Gibt es schon Threads im Projekt?',
         effort: 'low',
+        attachments: [attachment],
       },
     });
     expect(msgRes.statusCode).toBe(200);
@@ -324,6 +349,7 @@ describe('ForgeDesk Daemon Core', () => {
 
     expect(mockAdapter.calls).toHaveLength(1);
     expect(mockAdapter.calls[0]?.effort).toBe('low');
+    expect(mockAdapter.calls[0]?.attachments).toHaveLength(1);
     expect(mockAdapter.calls[0]?.mcpServers).toBeDefined();
     expect(mockAdapter.calls[0]?.disallowedTools).toContain('Agent');
     expect(mockAdapter.calls[0]?.disallowedTools).toContain('Task');

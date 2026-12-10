@@ -1,4 +1,5 @@
 import type {
+  AttachmentDto,
   CloneProjectInput,
   CoordinatorEventDto,
   CoordinatorMessageInput,
@@ -20,6 +21,7 @@ import type {
   UpdateProjectInput,
   UpdateSettingsInput,
   UpdateThreadInput,
+  UploadAttachmentInput,
   UsageSummaryDto,
 } from '@forgedesk/shared';
 
@@ -225,6 +227,13 @@ export const api = {
   deleteThread: (threadId: string) =>
     request<{ ok: boolean }>(`/api/threads/${threadId}`, {
       method: 'DELETE',
+    }),
+
+  // Attachments (Screenshots & Files)
+  uploadAttachment: (projectId: string, input: UploadAttachmentInput) =>
+    request<AttachmentDto>(`/api/projects/${projectId}/attachments`, {
+      method: 'POST',
+      body: JSON.stringify(input),
     }),
 
   // Coordinator

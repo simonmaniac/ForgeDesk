@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { asc, desc, eq, sql } from 'drizzle-orm';
 import type {
+  AttachmentDto,
   CreateThreadInput,
   EffortLevel,
   EngineId,
@@ -20,6 +21,7 @@ import type { AppDatabase } from '../db/index.js';
 import { decisionCards, projectTargets, threadEvents, threads } from '../db/schema.js';
 import type { EngineRegistry } from '../engines/registry.js';
 import { buildResponseStylePrompt, type SettingsService } from '../security/settings.js';
+import type { AttachmentStore } from '../workspace/attachments.js';
 import type { ProjectContextStore } from '../workspace/context-files.js';
 import type { GitWorktreeManager } from '../workspace/worktree.js';
 import type { EventBus } from './event-bus.js';
@@ -107,6 +109,7 @@ export class ThreadManager {
     private readonly contextStore: ProjectContextStore,
     private readonly worktreeManager: GitWorktreeManager,
     private readonly settingsService: SettingsService,
+    private readonly attachmentStore: AttachmentStore,
   ) {}
 
   private toDto(row: typeof threads.$inferSelect): ThreadDto {
@@ -307,6 +310,9 @@ export class ThreadManager {
       effort,
       workingDirectory,
       branchName,
+      ...(input.attachments && input.attachments.length > 0
+        ? { attachments: input.attachments }
+        : {}),
     });
 
     if (branchName && worktreePath) {
@@ -319,10 +325,16 @@ export class ThreadManager {
       );
     }
 
+    const uploadsDir = this.attachmentStore.getProjectUploadsDir(projectId);
+    if (fs.existsSync(uploadsDir) && !additionalDirectories.includes(uploadsDir)) {
+      additionalDirectories.push(uploadsDir);
+    }
+
     void this.executeTurn({
       threadId,
       projectId,
       prompt: input.prompt,
+      attachments: input.attachments,
       model,
       effort,
       engine,
@@ -374,6 +386,9 @@ export class ThreadManager {
       model: nextModel,
       effort: nextEffort,
       resumedSessionId: thread.externalSessionId,
+      ...(input.attachments && input.attachments.length > 0
+        ? { attachments: input.attachments }
+        : {}),
     });
 
     const workingDirectory =
@@ -390,10 +405,16 @@ export class ThreadManager {
       )
       .map((t) => t.path);
 
+    const uploadsDir = this.attachmentStore.getProjectUploadsDir(thread.projectId);
+    if (fs.existsSync(uploadsDir) && !additionalDirectories.includes(uploadsDir)) {
+      additionalDirectories.push(uploadsDir);
+    }
+
     void this.executeTurn({
       threadId,
       projectId: thread.projectId,
       prompt: input.prompt,
+      attachments: input.attachments,
       model: nextModel,
       effort: nextEffort,
       engine: thread.engine,
@@ -476,6 +497,7 @@ export class ThreadManager {
     threadId: string;
     projectId: string;
     prompt: string;
+    attachments?: AttachmentDto[];
     model: string;
     effort: EffortLevel;
     engine: EngineId;
@@ -531,6 +553,7 @@ export class ThreadManager {
         {
           threadId: params.threadId,
           prompt: params.prompt,
+          attachments: params.attachments,
           model: params.model,
           effort: params.effort,
           workingDirectory: params.workingDirectory,

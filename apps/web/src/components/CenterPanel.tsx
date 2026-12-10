@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -12,6 +21,7 @@ import {
   FolderGit2,
   GitBranch,
   Loader2,
+  Paperclip,
   Pin,
   Plus,
   RotateCcw,
@@ -24,6 +34,7 @@ import {
   User,
 } from 'lucide-react';
 import type {
+  AttachmentDto,
   CoordinatorEventDto,
   CoordinatorSessionDto,
   DecisionCardDto,
@@ -35,6 +46,12 @@ import type {
 } from '@forgedesk/shared';
 import { api } from '../api/client';
 import { ActivityGroup, groupEventsForDisplay } from './ActivityGroup';
+import {
+  ComposerAttachments,
+  extractAttachmentsFromMetadata,
+  MessageAttachments,
+  uploadFilesToProject,
+} from './AttachmentList';
 import { DecisionCard } from './DecisionCard';
 import { EffortSelector } from './EffortSelector';
 import { formatUsd, PERMISSION_PROFILE_META } from './format';
@@ -98,11 +115,15 @@ export function CenterPanel({
   onCreateProject,
 }: CenterPanelProps) {
   const [prompt, setPrompt] = useState('');
+  const [attachments, setAttachments] = useState<AttachmentDto[]>([]);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [selectedModel, setSelectedModel] = useState<string>('');
   const [selectedEffort, setSelectedEffort] = useState<EffortLevel>('medium');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!project) return;
@@ -110,6 +131,10 @@ export function CenterPanel({
     setSelectedEffort(coordinator?.effort || project.defaultEffort || 'medium');
     setError(null);
   }, [project?.id, project?.defaultModel, project?.defaultEffort, coordinator?.model, coordinator?.effort]);
+
+  useEffect(() => {
+    setAttachments([]);
+  }, [project?.id]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -163,19 +188,61 @@ export function CenterPanel({
   const pendingDecisions = decisions.filter((d) => d.status === 'pending');
   const hasModelOption = models.some((m) => m.id === selectedModel);
 
+  const handleAttachFiles = async (fileList: File[]) => {
+    if (fileList.length === 0) return;
+    setUploadingFiles(true);
+    setError(null);
+    try {
+      const uploaded = await uploadFilesToProject(project.id, fileList.slice(0, 6));
+      setAttachments((prev) => [...prev, ...uploaded].slice(0, 10));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Anhang konnte nicht hochgeladen werden.');
+    } finally {
+      setUploadingFiles(false);
+    }
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const files: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void handleAttachFiles(files);
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(false);
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length > 0) {
+      void handleAttachFiles(files);
+    }
+  };
+
   const handleSend = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (!prompt.trim() || isRunning) return;
+    if ((!prompt.trim() && attachments.length === 0) || isRunning || uploadingFiles) return;
+
+    const finalPrompt = prompt.trim() || 'Siehe angehängte Datei(en).';
 
     setSubmitting(true);
     setError(null);
     try {
       const updated = await api.sendCoordinatorMessage(project.id, {
-        prompt: prompt.trim(),
+        prompt: finalPrompt,
         model: selectedModel || project.defaultModel,
         effort: selectedEffort,
+        attachments: attachments.length > 0 ? attachments : undefined,
       });
       setPrompt('');
+      setAttachments([]);
       onCoordinatorUpdated(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Nachricht konnte nicht gesendet werden.');
@@ -423,6 +490,7 @@ export function CenterPanel({
               const { event } = block;
 
               if (event.type === 'user_message') {
+                const msgAttachments = extractAttachmentsFromMetadata(event.metadata);
                 return (
                   <div key={event.id} className="flex justify-end">
                     <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[#2d201a] border border-[#d97757]/30 border-r-[3px] border-r-[#d97757] px-4 py-3 shadow-sm">
@@ -433,6 +501,7 @@ export function CenterPanel({
                       <div className="text-[13.5px] text-[#faf7f2] whitespace-pre-wrap break-words leading-relaxed">
                         {event.content}
                       </div>
+                      <MessageAttachments attachments={msgAttachments} />
                     </div>
                   </div>
                 );
@@ -553,24 +622,68 @@ export function CenterPanel({
           </div>
         )}
 
-        <div className="rounded-xl bg-[#1f1e1c] border border-white/[0.1] focus-within:border-[#d97757]/55 transition-colors">
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={handleDrop}
+          className={`rounded-xl bg-[#1f1e1c] border transition-colors ${
+            dragOver
+              ? 'border-[#d97757] bg-[#26201c]'
+              : 'border-white/[0.1] focus-within:border-[#d97757]/55'
+          }`}
+        >
+          <ComposerAttachments
+            attachments={attachments}
+            onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+          />
+
           <textarea
             id="input-coordinator-prompt"
             rows={2}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             disabled={isRunning}
             placeholder={
               isRunning
                 ? 'Koordinator antwortet…'
-                : 'Frage stellen oder Aufgabe beschreiben… (Enter zum Senden, Shift+Enter für Zeilenumbruch)'
+                : 'Frage stellen, Aufgabe beschreiben oder Screenshot einfügen (Strg+V / Drag & Drop)…'
             }
             className="w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[13px] text-[#f2f0ea] placeholder:text-[#6f6b64] focus:outline-none disabled:opacity-50"
           />
 
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              e.target.value = '';
+              if (files.length > 0) void handleAttachFiles(files);
+            }}
+          />
+
           <div className="px-3 pb-2.5 flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                disabled={isRunning || uploadingFiles}
+                onClick={() => fileInputRef.current?.click()}
+                title="Screenshot oder Datei anhängen (oder per Strg+V / Drag & Drop)"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#141413] hover:bg-[#262522] border border-white/[0.09] text-[11.5px] text-[#b5b1a8] hover:text-[#f2f0ea] disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {uploadingFiles ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#d97757]" />
+                ) : (
+                  <Paperclip className="w-3.5 h-3.5" />
+                )}
+              </button>
+
               <select
                 value={selectedModel}
                 onChange={(e) => setSelectedModel(e.target.value)}
@@ -627,7 +740,9 @@ export function CenterPanel({
               <button
                 id="btn-send-coordinator"
                 type="submit"
-                disabled={submitting || !prompt.trim()}
+                disabled={
+                  submitting || uploadingFiles || (!prompt.trim() && attachments.length === 0)
+                }
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#d97757] hover:bg-[#e48667] disabled:opacity-40 text-[#141413] text-[12.5px] font-semibold transition-colors cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />

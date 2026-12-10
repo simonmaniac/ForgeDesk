@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -13,6 +14,7 @@ import {
   updateProjectSchema,
   updateSettingsSchema,
   updateThreadSchema,
+  uploadAttachmentSchema,
   validatePathSchema,
 } from '@forgedesk/shared';
 import type { CostTracker } from '../costs/tracker.js';
@@ -24,6 +26,7 @@ import type { EventBus } from '../orchestrator/event-bus.js';
 import { inspectLocalPath, type ProjectService } from '../orchestrator/project-service.js';
 import type { ThreadManager } from '../orchestrator/thread-manager.js';
 import type { SettingsService } from '../security/settings.js';
+import type { AttachmentStore } from '../workspace/attachments.js';
 import type { ProjectContextStore } from '../workspace/context-files.js';
 import { browseDirectory, pickFolderNative } from '../workspace/fs-browser.js';
 import { cloneGitHubRepo, getGitHubStatus, listGitHubRepos } from '../workspace/github.js';
@@ -34,6 +37,7 @@ export interface RouteDependencies {
   coordinatorManager: CoordinatorManager;
   decisionService: DecisionService;
   contextStore: ProjectContextStore;
+  attachmentStore: AttachmentStore;
   costTracker: CostTracker;
   settingsService: SettingsService;
   engineRegistry: EngineRegistry;
@@ -48,6 +52,7 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
     coordinatorManager,
     decisionService,
     contextStore,
+    attachmentStore,
     costTracker,
     settingsService,
     engineRegistry,
@@ -296,6 +301,45 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
       const parsed = updateContextFileSchema.safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: 'Ungültiger Inhalt' });
       return contextStore.writeMemory(request.params.id, parsed.data.content);
+    },
+  );
+
+  // Project Attachments (Screenshots & Files)
+  app.post<{ Params: { id: string } }>(
+    '/api/projects/:id/attachments',
+    async (request, reply) => {
+      const project = projectService.getProject(request.params.id);
+      if (!project) return reply.code(404).send({ error: 'Projekt nicht gefunden' });
+      const parsed = uploadAttachmentSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({
+          error: parsed.error.issues[0]?.message ?? 'Ungültiger Datei-Upload',
+        });
+      }
+      try {
+        const saved = attachmentStore.saveBase64(request.params.id, parsed.data);
+        return reply.code(201).send(saved);
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error ? err.message : 'Datei konnte nicht gespeichert werden.',
+        });
+      }
+    },
+  );
+
+  app.get<{ Params: { projectId: string; storedName: string } }>(
+    '/api/attachments/:projectId/:storedName',
+    async (request, reply) => {
+      const resolved = attachmentStore.resolveAttachmentFile(
+        request.params.projectId,
+        request.params.storedName,
+      );
+      if (!resolved) {
+        return reply.code(404).send({ error: 'Anhang nicht gefunden' });
+      }
+      reply.header('Content-Type', resolved.mimeType);
+      reply.header('Cache-Control', 'private, max-age=86400');
+      return reply.send(fs.createReadStream(resolved.filePath));
     },
   );
 
