@@ -36,6 +36,7 @@ import { api } from '../api/client';
 import { DecisionCard } from './DecisionCard';
 import { EffortSelector } from './EffortSelector';
 import { formatUsd, PERMISSION_PROFILE_META } from './format';
+import { MarkdownContent } from './MarkdownContent';
 
 interface CenterPanelProps {
   project: ProjectDto | null;
@@ -56,50 +57,6 @@ interface CenterPanelProps {
   onOpenContextTab: () => void;
   onOpenSettings: () => void;
   onCreateProject: () => void;
-}
-
-function FormattedCoordinatorText({ text }: { text: string }) {
-  const parts = useMemo(() => {
-    const segments: Array<{ kind: 'text' | 'code'; content: string; lang?: string }> = [];
-    const regex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-
-    while ((match = regex.exec(text)) !== null) {
-      if (match.index > lastIndex) {
-        segments.push({ kind: 'text', content: text.slice(lastIndex, match.index) });
-      }
-      segments.push({ kind: 'code', lang: match[1] || undefined, content: match[2] ?? '' });
-      lastIndex = regex.lastIndex;
-    }
-    if (lastIndex < text.length) {
-      segments.push({ kind: 'text', content: text.slice(lastIndex) });
-    }
-    return segments;
-  }, [text]);
-
-  return (
-    <div className="space-y-2.5 text-[13.5px] leading-relaxed text-[#eceae4]">
-      {parts.map((part, idx) =>
-        part.kind === 'code' ? (
-          <div key={idx} className="rounded-lg bg-[#111110] border border-white/[0.08] overflow-hidden">
-            {part.lang && (
-              <div className="px-3 py-1 bg-white/[0.03] border-b border-white/[0.06] text-[10.5px] font-mono text-[#8a867e]">
-                {part.lang}
-              </div>
-            )}
-            <pre className="p-3 overflow-x-auto text-[12px] font-mono text-[#dcd9d0] leading-relaxed">
-              <code>{part.content}</code>
-            </pre>
-          </div>
-        ) : (
-          <div key={idx} className="whitespace-pre-wrap break-words">
-            {part.content}
-          </div>
-        ),
-      )}
-    </div>
-  );
 }
 
 function CoordinatorToolPill({
@@ -331,7 +288,7 @@ export function CenterPanel({
   };
 
   return (
-    <main className="flex-1 min-w-[380px] h-full bg-[#141413] border-r border-white/[0.08] flex flex-col overflow-hidden">
+    <main className="flex-1 min-w-[320px] h-full bg-[#141413] flex flex-col overflow-hidden">
       {/* Project Header */}
       <header className="px-5 py-3.5 border-b border-white/[0.08] bg-[#161614] shrink-0">
         <div className="flex items-start justify-between gap-3">
@@ -541,7 +498,7 @@ export function CenterPanel({
                     key={event.id}
                     className="rounded-xl bg-[#1a1917] border border-white/[0.06] px-4 py-3"
                   >
-                    <FormattedCoordinatorText text={event.content} />
+                    <MarkdownContent content={event.content} />
                   </div>
                 );
               }
@@ -628,7 +585,7 @@ export function CenterPanel({
 
             {streamingText && (
               <div className="rounded-xl bg-[#1a1917] border border-[#d97757]/25 px-4 py-3">
-                <FormattedCoordinatorText text={streamingText} />
+                <MarkdownContent content={streamingText} />
               </div>
             )}
 

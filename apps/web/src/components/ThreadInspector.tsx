@@ -46,8 +46,10 @@ import {
   THREAD_STATUS_META,
 } from './format';
 import { GitHubRepoModal } from './GitHubRepoModal';
+import { MarkdownContent } from './MarkdownContent';
 
 interface ThreadInspectorProps {
+  width: number;
   project: ProjectDto | null;
   threads: ThreadDto[];
   selectedThread: ThreadDto | null;
@@ -77,51 +79,6 @@ function summarizeToolInput(toolName: string, rawContent: string): string {
   } catch {
     return rawContent.slice(0, 90);
   }
-}
-
-function FormattedMessage({ text }: { text: string }) {
-  const parts = useMemo(() => {
-    const segments: Array<{ kind: 'text' | 'code'; content: string; lang?: string }> = [];
-    const regex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-
-    while ((match = regex.exec(text)) !== null) {
-      if (match.index > lastIndex) {
-        segments.push({ kind: 'text', content: text.slice(lastIndex, match.index) });
-      }
-      segments.push({ kind: 'code', lang: match[1] || undefined, content: match[2] ?? '' });
-      lastIndex = regex.lastIndex;
-    }
-
-    if (lastIndex < text.length) {
-      segments.push({ kind: 'text', content: text.slice(lastIndex) });
-    }
-    return segments;
-  }, [text]);
-
-  return (
-    <div className="space-y-2.5 text-[13px] leading-relaxed text-[#eceae4]">
-      {parts.map((part, idx) =>
-        part.kind === 'code' ? (
-          <div key={idx} className="rounded-lg bg-[#111110] border border-white/[0.08] overflow-hidden">
-            {part.lang && (
-              <div className="px-3 py-1 bg-white/[0.03] border-b border-white/[0.06] text-[10.5px] font-mono text-[#8a867e]">
-                {part.lang}
-              </div>
-            )}
-            <pre className="p-3 overflow-x-auto text-[12px] font-mono text-[#dcd9d0] leading-relaxed">
-              <code>{part.content}</code>
-            </pre>
-          </div>
-        ) : (
-          <div key={idx} className="whitespace-pre-wrap break-words">
-            {part.content}
-          </div>
-        ),
-      )}
-    </div>
-  );
 }
 
 function CollapsibleToolCard({
@@ -220,6 +177,7 @@ function CollapsibleThinking({ content }: { content: string }) {
 }
 
 export function ThreadInspector({
+  width,
   project,
   threads,
   selectedThread,
@@ -480,7 +438,10 @@ export function ThreadInspector({
   const hasSteerModelOption = models.some((m) => m.id === steerModel);
 
   return (
-    <section className="w-[46%] min-w-[420px] max-w-[740px] h-full bg-[#161614] flex flex-col overflow-hidden">
+    <section
+      style={{ width }}
+      className="shrink-0 h-full bg-[#161614] flex flex-col overflow-hidden"
+    >
       {/* Top Tabs */}
       <div className="px-4 h-12 border-b border-white/[0.08] flex items-center justify-between shrink-0">
         <div className="flex items-center gap-1">
@@ -693,7 +654,7 @@ export function ThreadInspector({
                         key={event.id}
                         className="rounded-xl bg-[#1b1a18] border border-white/[0.06] px-3.5 py-3"
                       >
-                        <FormattedMessage text={event.content} />
+                        <MarkdownContent content={event.content} compact />
                       </div>
                     );
                   }
@@ -755,7 +716,7 @@ export function ThreadInspector({
 
                 {streamingText && (
                   <div className="rounded-xl bg-[#1b1a18] border border-[#d97757]/25 px-3.5 py-3">
-                    <FormattedMessage text={streamingText} />
+                    <MarkdownContent content={streamingText} compact />
                   </div>
                 )}
 

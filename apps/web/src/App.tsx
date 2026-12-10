@@ -19,7 +19,34 @@ import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { ThreadInspector } from './components/ThreadInspector';
 
+const STORAGE_SIDEBAR_W = 'forgedesk_sidebar_width';
+const STORAGE_INSPECTOR_W = 'forgedesk_inspector_width';
+const DEFAULT_SIDEBAR_W = 268;
+const DEFAULT_INSPECTOR_W = 520;
+const MIN_SIDEBAR_W = 200;
+const MAX_SIDEBAR_W = 420;
+const MIN_CENTER_W = 320;
+const MIN_INSPECTOR_W = 320;
+
+function readStoredWidth(key: string, fallback: number): number {
+  try {
+    const raw = window.localStorage.getItem(key);
+    const num = raw ? Number(raw) : NaN;
+    return Number.isFinite(num) && num > 0 ? num : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function App() {
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
+    readStoredWidth(STORAGE_SIDEBAR_W, DEFAULT_SIDEBAR_W),
+  );
+  const [inspectorWidth, setInspectorWidth] = useState<number>(() =>
+    readStoredWidth(STORAGE_INSPECTOR_W, DEFAULT_INSPECTOR_W),
+  );
+  const [draggingDivider, setDraggingDivider] = useState<'left' | 'right' | null>(null);
+
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [models, setModels] = useState<ModelDefinition[]>([]);
   const [modelsSource, setModelsSource] = useState<'live' | 'fallback'>('fallback');
@@ -54,6 +81,62 @@ export function App() {
     mode: 'create' | 'edit';
   }>({ open: false, mode: 'create' });
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Persist widths and handle column drag-resizing
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_SIDEBAR_W, String(Math.round(sidebarWidth)));
+      window.localStorage.setItem(STORAGE_INSPECTOR_W, String(Math.round(inspectorWidth)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sidebarWidth, inspectorWidth]);
+
+  useEffect(() => {
+    if (!draggingDivider) return;
+
+    const handleMove = (e: MouseEvent) => {
+      const vw = window.innerWidth;
+      if (draggingDivider === 'left') {
+        const maxLeft = Math.min(MAX_SIDEBAR_W, vw - inspectorWidth - MIN_CENTER_W);
+        const next = Math.max(MIN_SIDEBAR_W, Math.min(maxLeft, e.clientX));
+        setSidebarWidth(next);
+      } else {
+        const maxRight = Math.max(MIN_INSPECTOR_W, vw - sidebarWidth - MIN_CENTER_W);
+        const next = Math.max(MIN_INSPECTOR_W, Math.min(maxRight, vw - e.clientX));
+        setInspectorWidth(next);
+      }
+    };
+
+    const handleUp = () => {
+      setDraggingDivider(null);
+    };
+
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+
+    return () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+  }, [draggingDivider, sidebarWidth, inspectorWidth]);
+
+  // Keep columns within viewport bounds on window resize
+  useEffect(() => {
+    const handleResize = () => {
+      const vw = window.innerWidth;
+      setInspectorWidth((curr) => {
+        const maxRight = Math.max(MIN_INSPECTOR_W, vw - sidebarWidth - MIN_CENTER_W);
+        return Math.min(curr, maxRight);
+      });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [sidebarWidth]);
 
   // Initial bootstrap load
   useEffect(() => {
@@ -376,6 +459,7 @@ export function App() {
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-[#141413] text-[#eceae4]">
       <Sidebar
+        width={sidebarWidth}
         projects={projects}
         selectedProjectId={selectedProjectId}
         onSelectProject={(id) => {
@@ -388,6 +472,24 @@ export function App() {
         settings={settings}
         wsState={wsState}
       />
+
+      {/* Left Resize Divider (Sidebar <-> Coordinator) */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        title="Breite anpassen (Doppelklick zum Zurücksetzen)"
+        onMouseDown={() => setDraggingDivider('left')}
+        onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_W)}
+        className={`w-[5px] -mx-[2px] z-20 shrink-0 cursor-col-resize relative group flex items-center justify-center`}
+      >
+        <div
+          className={`w-[1px] h-full transition-colors ${
+            draggingDivider === 'left'
+              ? 'w-[2px] bg-[#d97757]'
+              : 'bg-white/[0.08] group-hover:w-[2px] group-hover:bg-[#d97757]/70'
+          }`}
+        />
+      </div>
 
       <CenterPanel
         project={selectedProject}
@@ -418,7 +520,26 @@ export function App() {
         onCreateProject={() => setProjectModal({ open: true, mode: 'create' })}
       />
 
+      {/* Right Resize Divider (Coordinator <-> Thread Inspector) */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        title="Breite anpassen (Doppelklick zum Zurücksetzen)"
+        onMouseDown={() => setDraggingDivider('right')}
+        onDoubleClick={() => setInspectorWidth(DEFAULT_INSPECTOR_W)}
+        className={`w-[5px] -mx-[2px] z-20 shrink-0 cursor-col-resize relative group flex items-center justify-center`}
+      >
+        <div
+          className={`w-[1px] h-full transition-colors ${
+            draggingDivider === 'right'
+              ? 'w-[2px] bg-[#d97757]'
+              : 'bg-white/[0.08] group-hover:w-[2px] group-hover:bg-[#d97757]/70'
+          }`}
+        />
+      </div>
+
       <ThreadInspector
+        width={inspectorWidth}
         project={selectedProject}
         threads={projectThreads}
         selectedThread={selectedThread}

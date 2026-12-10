@@ -17,6 +17,7 @@ import type { WsConnectionState } from '../api/ws';
 import { formatTokens, formatUsd } from './format';
 
 interface SidebarProps {
+  width: number;
   projects: ProjectDto[];
   selectedProjectId: string | null;
   onSelectProject: (id: string) => void;
@@ -28,6 +29,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({
+  width,
   projects,
   selectedProjectId,
   onSelectProject,
@@ -135,7 +137,10 @@ export function Sidebar({
   };
 
   return (
-    <aside className="w-[268px] shrink-0 h-full bg-[#181816] border-r border-white/[0.08] flex flex-col select-none">
+    <aside
+      style={{ width }}
+      className="shrink-0 h-full bg-[#181816] flex flex-col select-none overflow-hidden"
+    >
       {/* Header */}
       <div className="px-4 pt-4 pb-3 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
