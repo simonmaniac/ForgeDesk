@@ -10,11 +10,15 @@ import { ClaudeAgentAdapter } from './engines/claude.js';
 import { ModelCatalogService } from './engines/model-catalog.js';
 import { EngineRegistry } from './engines/registry.js';
 import type { AgentEngineAdapter } from './engines/types.js';
+import { CoordinatorManager } from './orchestrator/coordinator-manager.js';
+import { DecisionService } from './orchestrator/decision-service.js';
 import { EventBus } from './orchestrator/event-bus.js';
 import { ProjectService } from './orchestrator/project-service.js';
 import { ThreadManager } from './orchestrator/thread-manager.js';
 import { LocalKeyStore } from './security/keystore.js';
 import { SettingsService } from './security/settings.js';
+import { ProjectContextStore } from './workspace/context-files.js';
+import { GitWorktreeManager } from './workspace/worktree.js';
 
 export interface DaemonServerContext {
   app: FastifyInstance;
@@ -25,9 +29,13 @@ export interface DaemonServerContext {
   costTracker: CostTracker;
   engineRegistry: EngineRegistry;
   modelCatalog: ModelCatalogService;
+  contextStore: ProjectContextStore;
+  worktreeManager: GitWorktreeManager;
   eventBus: EventBus;
   projectService: ProjectService;
+  decisionService: DecisionService;
   threadManager: ThreadManager;
+  coordinatorManager: CoordinatorManager;
   close: () => Promise<void>;
 }
 
@@ -48,6 +56,8 @@ export async function createDaemonServer(
   const eventBus = new EventBus();
   const engineRegistry = new EngineRegistry();
   const modelCatalog = new ModelCatalogService(keyStore);
+  const contextStore = new ProjectContextStore(config.dataDir);
+  const worktreeManager = new GitWorktreeManager(config.dataDir);
 
   if (options?.adapters && options.adapters.length > 0) {
     for (const adapter of options.adapters) {
@@ -58,9 +68,22 @@ export async function createDaemonServer(
   }
 
   const projectService = new ProjectService(dbHandle.db, eventBus);
+  const decisionService = new DecisionService(dbHandle.db, projectService, eventBus);
   const threadManager = new ThreadManager(
     dbHandle.db,
     projectService,
+    engineRegistry,
+    costTracker,
+    eventBus,
+    contextStore,
+    worktreeManager,
+  );
+  const coordinatorManager = new CoordinatorManager(
+    dbHandle.db,
+    projectService,
+    threadManager,
+    decisionService,
+    contextStore,
     engineRegistry,
     costTracker,
     eventBus,
@@ -79,6 +102,9 @@ export async function createDaemonServer(
   registerApiRoutes(app, {
     projectService,
     threadManager,
+    coordinatorManager,
+    decisionService,
+    contextStore,
     costTracker,
     settingsService,
     engineRegistry,
@@ -88,6 +114,7 @@ export async function createDaemonServer(
   registerWebSocketRoutes(app, eventBus);
 
   const close = async () => {
+    await coordinatorManager.waitForAll();
     await threadManager.waitForAllTurns();
     await app.close();
     dbHandle.close();
@@ -102,9 +129,13 @@ export async function createDaemonServer(
     costTracker,
     engineRegistry,
     modelCatalog,
+    contextStore,
+    worktreeManager,
     eventBus,
     projectService,
+    decisionService,
     threadManager,
+    coordinatorManager,
     close,
   };
 }

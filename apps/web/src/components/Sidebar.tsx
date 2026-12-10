@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Folder,
   FolderGit2,
   KeyRound,
@@ -37,17 +38,27 @@ export function Sidebar({
   wsState,
 }: SidebarProps) {
   const [search, setSearch] = useState('');
+  const [needsYouOnly, setNeedsYouOnly] = useState(false);
+
+  const totalPendingDecisions = useMemo(
+    () => projects.reduce((sum, p) => sum + (p.stats.pendingDecisions ?? 0), 0),
+    [projects],
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return projects;
-    return projects.filter(
-      (p) =>
+    return projects.filter((p) => {
+      if (needsYouOnly && (p.stats.pendingDecisions ?? 0) === 0 && p.stats.waitingThreads === 0) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         p.name.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q) ||
-        p.targets.some((t) => t.label.toLowerCase().includes(q) || t.path.toLowerCase().includes(q)),
-    );
-  }, [projects, search]);
+        p.targets.some((t) => t.label.toLowerCase().includes(q) || t.path.toLowerCase().includes(q))
+      );
+    });
+  }, [projects, search, needsYouOnly]);
 
   const pinnedProjects = filtered.filter((p) => p.pinned);
   const regularProjects = filtered.filter((p) => !p.pinned);
@@ -60,6 +71,7 @@ export function Sidebar({
     const selected = project.id === selectedProjectId;
     const hasGit = project.targets.some((t) => t.kind === 'git_repo');
     const isRunning = project.stats.runningThreads > 0;
+    const pendingCount = project.stats.pendingDecisions ?? 0;
 
     return (
       <button
@@ -83,24 +95,31 @@ export function Sidebar({
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1.5">
             <span className="truncate text-[13px] font-medium leading-tight">{project.name}</span>
-            {project.pinned && <Pin className="w-3 h-3 text-[#76726a] shrink-0" />}
+            <div className="flex items-center gap-1 shrink-0">
+              {pendingCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-[#e0a853]/20 text-[#e6ba6c] text-[10px] font-semibold">
+                  {pendingCount}
+                </span>
+              )}
+              {project.pinned && <Pin className="w-3 h-3 text-[#76726a]" />}
+            </div>
           </div>
-          <div className="mt-1 flex items-center gap-2 text-[11px] text-[#7c7870]">
-            {isRunning ? (
+          <div className="mt-1 flex items-center gap-1.5 flex-wrap text-[11px] text-[#7c7870]">
+            {isRunning && (
               <span className="inline-flex items-center gap-1 text-[#e68a6b] font-medium">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#d97757] animate-pulse" />
                 {project.stats.runningThreads} aktiv
               </span>
-            ) : (
+            )}
+            {pendingCount > 0 && (
+              <span className="text-[#e0a853] font-medium">{pendingCount} wartet</span>
+            )}
+            {!isRunning && pendingCount === 0 && (
               <span>
                 {project.stats.totalThreads}{' '}
                 {project.stats.totalThreads === 1 ? 'Thread' : 'Threads'}
               </span>
             )}
-            <span>·</span>
-            <span>
-              {project.targets.length} {project.targets.length === 1 ? 'Ziel' : 'Ziele'}
-            </span>
             {project.stats.totalCostUsd > 0 && (
               <>
                 <span>·</span>
@@ -116,7 +135,7 @@ export function Sidebar({
   };
 
   return (
-    <aside className="w-[276px] shrink-0 h-full bg-[#181816] border-r border-white/[0.08] flex flex-col select-none">
+    <aside className="w-[268px] shrink-0 h-full bg-[#181816] border-r border-white/[0.08] flex flex-col select-none">
       {/* Header */}
       <div className="px-4 pt-4 pb-3 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
@@ -148,7 +167,7 @@ export function Sidebar({
         </span>
       </div>
 
-      {/* Primary Action + Search */}
+      {/* Primary Action + Search + Needs You Filter */}
       <div className="px-3 pb-3 space-y-2">
         <button
           id="btn-new-project"
@@ -170,6 +189,30 @@ export function Sidebar({
             className="w-full bg-[#1f1e1c] border border-white/[0.08] focus:border-[#d97757]/50 focus:outline-none rounded-lg pl-8 pr-3 py-1.5 text-[12.5px] text-[#eceae4] placeholder:text-[#6e6a63] transition-colors"
           />
         </div>
+
+        <button
+          type="button"
+          onClick={() => setNeedsYouOnly((v) => !v)}
+          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[12px] border transition-colors cursor-pointer ${
+            needsYouOnly
+              ? 'bg-[#e0a853]/15 border-[#e0a853]/40 text-[#f2ca82]'
+              : 'bg-[#1c1b19] hover:bg-[#22211e] border-white/[0.06] text-[#a8a49b]'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 text-[#e0a853]" />
+            Needs you
+          </span>
+          <span
+            className={`px-1.5 py-0.5 rounded text-[10.5px] font-mono ${
+              totalPendingDecisions > 0
+                ? 'bg-[#e0a853]/25 text-[#f4d498] font-semibold'
+                : 'bg-white/[0.06] text-[#7c7870]'
+            }`}
+          >
+            {totalPendingDecisions}
+          </span>
+        </button>
       </div>
 
       {/* Project Lists */}
@@ -192,16 +235,20 @@ export function Sidebar({
               </div>
             )}
 
-            <div>
-              <div className="px-2.5 mb-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#726e66]">
-                {pinnedProjects.length > 0 ? 'Weitere Projekte' : 'Projekte'}
-              </div>
-              {regularProjects.length > 0 ? (
+            {regularProjects.length > 0 && (
+              <div>
+                <div className="px-2.5 mb-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#726e66]">
+                  {pinnedProjects.length > 0 ? 'Weitere Projekte' : 'Projekte'}
+                </div>
                 <div className="space-y-0.5">{regularProjects.map(renderProjectRow)}</div>
-              ) : (
-                <p className="px-2.5 text-[11.5px] text-[#6d6962]">Keine Treffer</p>
-              )}
-            </div>
+              </div>
+            )}
+
+            {filtered.length === 0 && (
+              <p className="px-2.5 text-[11.5px] text-[#6d6962]">
+                {needsYouOnly ? 'Aktuell keine offenen Entscheidungen.' : 'Keine Treffer'}
+              </p>
+            )}
           </>
         )}
       </nav>
@@ -226,7 +273,9 @@ export function Sidebar({
           <div className="mt-2 h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
             <div
               className={`h-full rounded-full transition-all duration-300 ${barTone}`}
-              style={{ width: `${Math.min(100, Math.max(percentUsed, percentUsed > 0 ? 2 : 0))}%` }}
+              style={{
+                width: `${Math.min(100, Math.max(percentUsed, percentUsed > 0 ? 2 : 0))}%`,
+              }}
             />
           </div>
 

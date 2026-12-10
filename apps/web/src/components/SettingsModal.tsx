@@ -11,11 +11,13 @@ import {
 } from 'lucide-react';
 import {
   PERMISSION_PROFILES,
+  type EffortLevel,
   type ModelDefinition,
   type PermissionProfile,
   type SettingsStatusDto,
 } from '@forgedesk/shared';
 import { api } from '../api/client';
+import { EffortSelector } from './EffortSelector';
 import { PERMISSION_PROFILE_META } from './format';
 
 interface SettingsModalProps {
@@ -38,6 +40,7 @@ export function SettingsModal({
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [monthlyBudget, setMonthlyBudget] = useState(String(settings.monthlyBudgetUsd));
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel);
+  const [defaultEffort, setDefaultEffort] = useState<EffortLevel>(settings.defaultEffort || 'medium');
   const [defaultPermissionProfile, setDefaultPermissionProfile] = useState<PermissionProfile>(
     settings.defaultPermissionProfile,
   );
@@ -85,6 +88,7 @@ export function SettingsModal({
         anthropicApiKey: enteredKey || undefined,
         monthlyBudgetUsd: budgetNum,
         defaultModel,
+        defaultEffort,
         defaultPermissionProfile,
       });
       setApiKeyInput('');
@@ -274,6 +278,16 @@ export function SettingsModal({
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[12px] font-medium text-[#d8d5ce]">Standard-Effort</div>
+              <div className="text-[11px] text-[#7c7870]">
+                Niedrig / Mittel / Hoch für neue Projekte & Threads
+              </div>
+            </div>
+            <EffortSelector value={defaultEffort} onChange={setDefaultEffort} size="md" />
           </div>
 
           <div>

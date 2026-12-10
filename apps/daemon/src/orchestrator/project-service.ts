@@ -6,6 +6,7 @@ import { desc, eq, sql } from 'drizzle-orm';
 import type {
   CreateProjectInput,
   CreateTargetInput,
+  EffortLevel,
   EngineId,
   PermissionProfile,
   ProjectDto,
@@ -14,7 +15,7 @@ import type {
   UpdateProjectInput,
 } from '@forgedesk/shared';
 import type { AppDatabase } from '../db/index.js';
-import { projects, projectTargets, threads } from '../db/schema.js';
+import { decisionCards, projects, projectTargets, threads } from '../db/schema.js';
 import type { EventBus } from './event-bus.js';
 
 export interface PathInspectionResult {
@@ -124,10 +125,21 @@ export class ProjectService {
       .where(eq(threads.projectId, projectId))
       .get();
 
+    const pendingDecisionRow = this.db
+      .select({
+        count: sql<number>`COUNT(*)`,
+      })
+      .from(decisionCards)
+      .where(
+        sql`${decisionCards.projectId} = ${projectId} AND ${decisionCards.status} = 'pending'`,
+      )
+      .get();
+
     return {
       totalThreads: Number(row?.totalThreads ?? 0),
       runningThreads: Number(row?.runningThreads ?? 0),
       waitingThreads: Number(row?.waitingThreads ?? 0),
+      pendingDecisions: Number(pendingDecisionRow?.count ?? 0),
       totalCostUsd: Number((row?.totalCostUsd ?? 0).toFixed(6)),
     };
   }
@@ -151,6 +163,7 @@ export class ProjectService {
       pinned: row.pinned,
       defaultEngine: row.defaultEngine as EngineId,
       defaultModel: row.defaultModel,
+      defaultEffort: (row.defaultEffort as EffortLevel) || 'medium',
       permissionProfile: row.permissionProfile as PermissionProfile,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -185,6 +198,7 @@ export class ProjectService {
         pinned: input.pinned ?? false,
         defaultEngine: input.defaultEngine ?? 'claude',
         defaultModel: input.defaultModel ?? 'sonnet',
+        defaultEffort: input.defaultEffort ?? 'medium',
         permissionProfile: input.permissionProfile ?? 'confirm_destructive',
         createdAt: now,
         updatedAt: now,
@@ -210,6 +224,7 @@ export class ProjectService {
         pinned: input.pinned ?? existing.pinned,
         defaultEngine: input.defaultEngine ?? existing.defaultEngine,
         defaultModel: input.defaultModel ?? existing.defaultModel,
+        defaultEffort: input.defaultEffort ?? existing.defaultEffort,
         permissionProfile: input.permissionProfile ?? existing.permissionProfile,
         updatedAt: now,
       })

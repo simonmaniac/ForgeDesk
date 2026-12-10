@@ -1,11 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  coordinatorMessageSchema,
   createProjectSchema,
   createTargetSchema,
   createThreadSchema,
+  resolveDecisionSchema,
   steerThreadSchema,
   testKeySchema,
+  updateContextFileSchema,
   updateProjectSchema,
   updateSettingsSchema,
   validatePathSchema,
@@ -13,16 +16,22 @@ import {
 import type { CostTracker } from '../costs/tracker.js';
 import type { ModelCatalogService } from '../engines/model-catalog.js';
 import type { EngineRegistry } from '../engines/registry.js';
+import type { CoordinatorManager } from '../orchestrator/coordinator-manager.js';
+import type { DecisionService } from '../orchestrator/decision-service.js';
 import type { EventBus } from '../orchestrator/event-bus.js';
 import { inspectLocalPath, type ProjectService } from '../orchestrator/project-service.js';
 import type { ThreadManager } from '../orchestrator/thread-manager.js';
 import type { SettingsService } from '../security/settings.js';
+import type { ProjectContextStore } from '../workspace/context-files.js';
 import { browseDirectory, pickFolderNative } from '../workspace/fs-browser.js';
 import { cloneGitHubRepo, getGitHubStatus, listGitHubRepos } from '../workspace/github.js';
 
 export interface RouteDependencies {
   projectService: ProjectService;
   threadManager: ThreadManager;
+  coordinatorManager: CoordinatorManager;
+  decisionService: DecisionService;
+  contextStore: ProjectContextStore;
   costTracker: CostTracker;
   settingsService: SettingsService;
   engineRegistry: EngineRegistry;
@@ -34,6 +43,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
   const {
     projectService,
     threadManager,
+    coordinatorManager,
+    decisionService,
+    contextStore,
     costTracker,
     settingsService,
     engineRegistry,
@@ -45,7 +57,7 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
     const settings = settingsService.getStatus();
     return {
       ok: true,
-      version: '0.1.0',
+      version: '0.2.0',
       platform: process.platform,
       nodeVersion: process.version,
       anthropicKeyConfigured: settings.anthropicKeyConfigured,
@@ -92,8 +104,7 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Ungültige Anfrage' });
     }
-    const result = await modelCatalog.testAnthropicKey(parsed.data.apiKey);
-    return result;
+    return modelCatalog.testAnthropicKey(parsed.data.apiKey);
   });
 
   app.get('/api/usage', async () => {
@@ -146,8 +157,7 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
       return reply.code(400).send({ error: 'Bitte Repository und lokalen Zielordner angeben.' });
     }
     try {
-      const res = await cloneGitHubRepo(parsed.data);
-      return res;
+      return await cloneGitHubRepo(parsed.data);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return reply.code(400).send({ error: message });
@@ -229,6 +239,147 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
     },
   );
 
+  // Project Context Files (INSTRUCTIONS.md & MEMORY.md)
+  app.get<{ Params: { id: string } }>('/api/projects/:id/context', async (request, reply) => {
+    const project = projectService.getProject(request.params.id);
+    if (!project) return reply.code(404).send({ error: 'Projekt nicht gefunden' });
+    return contextStore.readAll(request.params.id);
+  });
+
+  app.put<{ Params: { id: string } }>(
+    '/api/projects/:id/context/instructions',
+    async (request, reply) => {
+      const project = projectService.getProject(request.params.id);
+      if (!project) return reply.code(404).send({ error: 'Projekt nicht gefunden' });
+      const parsed = updateContextFileSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error: 'Ungültiger Inhalt' });
+      return contextStore.writeInstructions(request.params.id, parsed.data.content);
+    },
+  );
+
+  app.put<{ Params: { id: string } }>(
+    '/api/projects/:id/context/memory',
+    async (request, reply) => {
+      const project = projectService.getProject(request.params.id);
+      if (!project) return reply.code(404).send({ error: 'Projekt nicht gefunden' });
+      const parsed = updateContextFileSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error: 'Ungültiger Inhalt' });
+      return contextStore.writeMemory(request.params.id, parsed.data.content);
+    },
+  );
+
+  // Coordinator Chat
+  app.get<{ Params: { id: string } }>('/api/projects/:id/coordinator', async (request, reply) => {
+    const project = projectService.getProject(request.params.id);
+    if (!project) return reply.code(404).send({ error: 'Projekt nicht gefunden' });
+    const session = coordinatorManager.getOrCreateSession(request.params.id);
+    const events = coordinatorManager.getEvents(request.params.id);
+    return { session, events };
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/api/projects/:id/coordinator/message',
+    async (request, reply) => {
+      const parsed = coordinatorMessageSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({
+          error: parsed.error.issues[0]?.message ?? 'Ungültige Nachricht',
+        });
+      }
+      try {
+        return coordinatorManager.sendMessage(request.params.id, parsed.data);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const statusCode = message.includes('verarbeitet gerade noch') ? 409 : 400;
+        return reply.code(statusCode).send({ error: message });
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/api/projects/:id/coordinator/abort',
+    async (request) => {
+      const aborted = coordinatorManager.abort(request.params.id);
+      return { ok: true, aborted };
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/api/projects/:id/coordinator/reset',
+    async (request, reply) => {
+      const project = projectService.getProject(request.params.id);
+      if (!project) return reply.code(404).send({ error: 'Projekt nicht gefunden' });
+      return coordinatorManager.resetSession(request.params.id);
+    },
+  );
+
+  // Decision Cards ("Needs you")
+  app.get('/api/decisions/pending', async () => {
+    return { decisions: decisionService.listAllPendingDecisions() };
+  });
+
+  app.get<{ Params: { id: string } }>('/api/projects/:id/decisions', async (request, reply) => {
+    const project = projectService.getProject(request.params.id);
+    if (!project) return reply.code(404).send({ error: 'Projekt nicht gefunden' });
+    return { decisions: decisionService.listProjectDecisions(request.params.id) };
+  });
+
+  app.post<{ Params: { cardId: string } }>(
+    '/api/decisions/:cardId/resolve',
+    async (request, reply) => {
+      const parsed = resolveDecisionSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Ungültige Antwort' });
+      }
+      const existing = decisionService.getCard(request.params.cardId);
+      if (!existing) {
+        return reply.code(404).send({ error: 'Entscheidungskarte nicht gefunden' });
+      }
+
+      const resolved = decisionService.resolveCard(request.params.cardId, parsed.data)!;
+
+      // Build human-readable answer text to feed back into the waiting thread or coordinator
+      const matchedOpt = resolved.options.find((o) => o.key === resolved.selectedKey);
+      const answerSummary = resolved.freeTextAnswer
+        ? resolved.freeTextAnswer
+        : matchedOpt
+          ? `Option ${matchedOpt.key}: ${matchedOpt.label}`
+          : resolved.selectedKey || 'Bestätigt';
+
+      const followUp = `Entscheidung zu "${resolved.title}": ${answerSummary}. Bitte fahre entsprechend fort.`;
+
+      // Route answer automatically to the linked thread (if idle) or back to the coordinator
+      try {
+        if (resolved.threadId) {
+          const linkedThread = threadManager.getThread(resolved.threadId);
+          if (linkedThread && linkedThread.status !== 'running') {
+            threadManager.steerThread(resolved.threadId, { prompt: followUp });
+          }
+        } else {
+          const coord = coordinatorManager.getOrCreateSession(resolved.projectId);
+          if (coord.status !== 'running') {
+            coordinatorManager.sendMessage(resolved.projectId, { prompt: followUp });
+          }
+        }
+      } catch {
+        // Card stays resolved even if target session is momentarily busy
+      }
+
+      return resolved;
+    },
+  );
+
+  app.post<{ Params: { cardId: string } }>(
+    '/api/decisions/:cardId/dismiss',
+    async (request, reply) => {
+      const dismissed = decisionService.dismissCard(request.params.cardId);
+      if (!dismissed) {
+        return reply.code(404).send({ error: 'Entscheidungskarte nicht gefunden' });
+      }
+      return dismissed;
+    },
+  );
+
   // Threads
   app.get<{ Params: { id: string } }>('/api/projects/:id/threads', async (request, reply) => {
     const project = projectService.getProject(request.params.id);
@@ -285,8 +436,7 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
         });
       }
       try {
-        const updated = threadManager.steerThread(request.params.threadId, parsed.data);
-        return updated;
+        return threadManager.steerThread(request.params.threadId, parsed.data);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const statusCode = message.includes('läuft aktuell noch') ? 409 : 400;

@@ -154,7 +154,15 @@ export class ClaudeAgentAdapter implements AgentEngineAdapter {
     };
     delete env.CLAUDECODE;
 
-    const canUseTool: CanUseTool = async (toolName, input) => {
+    const canUseTool: CanUseTool = async (toolName, input, toolOptions) => {
+      // Always allow ForgeDesk's own in-process SDK MCP tools (Coordinator orchestration)
+      if (toolOptions.mcpServer?.source === 'sdk' || toolName.startsWith('mcp__forgedesk__')) {
+        return {
+          behavior: 'allow',
+          updatedInput: input,
+        };
+      }
+
       const decision = evaluateToolPermission(request.permissionProfile, toolName, input);
       if (decision.allowed) {
         return {
@@ -165,7 +173,9 @@ export class ClaudeAgentAdapter implements AgentEngineAdapter {
       callbacks.onEvent?.({
         type: 'status',
         title: `Permission-Gate blockiert ${toolName}`,
-        content: decision.reason ?? `Tool ${toolName} wurde durch Profil ${request.permissionProfile} blockiert.`,
+        content:
+          decision.reason ??
+          `Tool ${toolName} wurde durch Profil ${request.permissionProfile} blockiert.`,
         metadata: {
           toolName,
           permissionProfile: request.permissionProfile,
@@ -174,13 +184,16 @@ export class ClaudeAgentAdapter implements AgentEngineAdapter {
       });
       return {
         behavior: 'deny',
-        message: decision.reason ?? `Aktion durch ForgeDesk-Profil "${request.permissionProfile}" blockiert.`,
+        message:
+          decision.reason ??
+          `Aktion durch ForgeDesk-Profil "${request.permissionProfile}" blockiert.`,
       };
     };
 
     const options: Options = {
       cwd: request.workingDirectory,
       model: request.model,
+      effort: request.effort,
       env,
       abortController,
       includePartialMessages: true,
@@ -190,6 +203,9 @@ export class ClaudeAgentAdapter implements AgentEngineAdapter {
           ? request.additionalDirectories
           : undefined,
       resume: request.resumeSessionId || undefined,
+      mcpServers: request.mcpServers as Options['mcpServers'],
+      allowedTools: request.allowedTools,
+      disallowedTools: request.disallowedTools,
       permissionMode:
         request.permissionProfile === 'full_auto'
           ? 'bypassPermissions'

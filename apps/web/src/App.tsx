@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
+  CoordinatorEventDto,
+  CoordinatorSessionDto,
+  DecisionCardDto,
   ModelDefinition,
   ProjectDto,
   ServerWsEvent,
@@ -30,6 +33,20 @@ export function App() {
   const [streamingByThread, setStreamingByThread] = useState<
     Record<string, { assistant: string; thinking: string }>
   >({});
+
+  // Phase 2: Coordinator & Decision Cards state
+  const [coordinatorByProject, setCoordinatorByProject] = useState<
+    Record<string, CoordinatorSessionDto>
+  >({});
+  const [coordEventsByProject, setCoordEventsByProject] = useState<
+    Record<string, CoordinatorEventDto[]>
+  >({});
+  const [coordStreamingByProject, setCoordStreamingByProject] = useState<
+    Record<string, { assistant: string; thinking: string }>
+  >({});
+  const [decisionsByProject, setDecisionsByProject] = useState<Record<string, DecisionCardDto[]>>(
+    {},
+  );
 
   const [rightTab, setRightTab] = useState<'threads' | 'context'>('threads');
   const [projectModal, setProjectModal] = useState<{
@@ -62,19 +79,29 @@ export function App() {
     })();
   }, []);
 
-  // Load threads when selected project changes
+  // Load project threads, coordinator chat, and decision cards when selected project changes
   useEffect(() => {
     if (!selectedProjectId) return;
     void (async () => {
       try {
-        const { threads } = await api.listThreads(selectedProjectId);
-        setThreadsByProject((prev) => ({ ...prev, [selectedProjectId]: threads }));
+        const [threadsRes, coordRes, decisionsRes] = await Promise.all([
+          api.listThreads(selectedProjectId),
+          api.getCoordinator(selectedProjectId),
+          api.listProjectDecisions(selectedProjectId),
+        ]);
+        setThreadsByProject((prev) => ({ ...prev, [selectedProjectId]: threadsRes.threads }));
         setSelectedThreadId((curr) => {
-          if (curr && threads.some((t) => t.id === curr)) return curr;
-          return threads[0]?.id ?? null;
+          if (curr && threadsRes.threads.some((t) => t.id === curr)) return curr;
+          return threadsRes.threads[0]?.id ?? null;
         });
+        setCoordinatorByProject((prev) => ({ ...prev, [selectedProjectId]: coordRes.session }));
+        setCoordEventsByProject((prev) => ({ ...prev, [selectedProjectId]: coordRes.events }));
+        setDecisionsByProject((prev) => ({
+          ...prev,
+          [selectedProjectId]: decisionsRes.decisions,
+        }));
       } catch (err) {
-        console.error('Threads konnten nicht geladen werden:', err);
+        console.error('Projektdaten konnten nicht geladen werden:', err);
       }
     })();
   }, [selectedProjectId]);
@@ -95,7 +122,8 @@ export function App() {
   const upsertProject = useCallback((project: ProjectDto) => {
     setProjects((prev) => {
       const idx = prev.findIndex((p) => p.id === project.id);
-      const next = idx >= 0 ? [...prev.slice(0, idx), project, ...prev.slice(idx + 1)] : [project, ...prev];
+      const next =
+        idx >= 0 ? [...prev.slice(0, idx), project, ...prev.slice(idx + 1)] : [project, ...prev];
       return next.sort((a, b) => {
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
         return b.updatedAt.localeCompare(a.updatedAt);
@@ -114,6 +142,16 @@ export function App() {
     });
   }, []);
 
+  const upsertDecision = useCallback((card: DecisionCardDto) => {
+    setDecisionsByProject((prev) => {
+      const list = prev[card.projectId] ?? [];
+      const idx = list.findIndex((c) => c.id === card.id);
+      const nextList =
+        idx >= 0 ? [...list.slice(0, idx), card, ...list.slice(idx + 1)] : [card, ...list];
+      return { ...prev, [card.projectId]: nextList };
+    });
+  }, []);
+
   const handleWsEvent = useCallback(
     (event: ServerWsEvent) => {
       switch (event.type) {
@@ -125,6 +163,18 @@ export function App() {
           setSelectedProjectId((curr) => (curr === event.payload.projectId ? null : curr));
           break;
         case 'thread:created':
+          upsertThread(event.payload);
+          // Automatically focus newly Coordinator-spawned threads in the right-hand inspector
+          setSelectedThreadId((curr) => {
+            if (event.payload.projectId === selectedProjectId) {
+              return event.payload.id;
+            }
+            return curr;
+          });
+          if (event.payload.projectId === selectedProjectId) {
+            setRightTab('threads');
+          }
+          break;
         case 'thread:updated':
           upsertThread(event.payload);
           if (event.payload.status !== 'running') {
@@ -152,7 +202,6 @@ export function App() {
         }
         case 'thread:event': {
           const ev = event.payload;
-          // Clear matching streaming buffer when finalized assistant/thinking block arrives
           if (ev.type === 'assistant_message' || ev.type === 'thinking' || ev.type === 'result') {
             setStreamingByThread((prev) => {
               const curr = prev[ev.threadId];
@@ -160,7 +209,8 @@ export function App() {
               return {
                 ...prev,
                 [ev.threadId]: {
-                  assistant: ev.type === 'assistant_message' || ev.type === 'result' ? '' : curr.assistant,
+                  assistant:
+                    ev.type === 'assistant_message' || ev.type === 'result' ? '' : curr.assistant,
                   thinking: ev.type === 'thinking' || ev.type === 'result' ? '' : curr.thinking,
                 },
               };
@@ -169,7 +219,6 @@ export function App() {
 
           setEventsByThread((prev) => {
             const list = prev[ev.threadId] ?? [];
-            // Replace ephemeral progress events cleanly instead of stacking them
             if (ev.seq === -1) {
               const withoutOldProgress = list.filter((x) => x.seq !== -1);
               return { ...prev, [ev.threadId]: [...withoutOldProgress, ev] };
@@ -180,6 +229,60 @@ export function App() {
           });
           break;
         }
+        case 'coordinator:updated': {
+          const session = event.payload;
+          setCoordinatorByProject((prev) => ({ ...prev, [session.projectId]: session }));
+          if (session.status !== 'running') {
+            setCoordStreamingByProject((prev) => {
+              if (!prev[session.projectId]) return prev;
+              const copy = { ...prev };
+              delete copy[session.projectId];
+              return copy;
+            });
+          }
+          break;
+        }
+        case 'coordinator:delta': {
+          const { projectId, delta, streamKind } = event.payload;
+          setCoordStreamingByProject((prev) => {
+            const curr = prev[projectId] ?? { assistant: '', thinking: '' };
+            return {
+              ...prev,
+              [projectId]: {
+                assistant: streamKind === 'assistant' ? curr.assistant + delta : curr.assistant,
+                thinking: streamKind === 'thinking' ? curr.thinking + delta : curr.thinking,
+              },
+            };
+          });
+          break;
+        }
+        case 'coordinator:event': {
+          const ev = event.payload;
+          if (ev.type === 'assistant_message' || ev.type === 'thinking' || ev.type === 'result') {
+            setCoordStreamingByProject((prev) => {
+              const curr = prev[ev.projectId];
+              if (!curr) return prev;
+              return {
+                ...prev,
+                [ev.projectId]: {
+                  assistant:
+                    ev.type === 'assistant_message' || ev.type === 'result' ? '' : curr.assistant,
+                  thinking: ev.type === 'thinking' || ev.type === 'result' ? '' : curr.thinking,
+                },
+              };
+            });
+          }
+          setCoordEventsByProject((prev) => {
+            const list = prev[ev.projectId] ?? [];
+            if (list.some((x) => x.id === ev.id)) return prev;
+            return { ...prev, [ev.projectId]: [...list, ev] };
+          });
+          break;
+        }
+        case 'decision:created':
+        case 'decision:updated':
+          upsertDecision(event.payload);
+          break;
         case 'usage:updated':
           setUsage(event.payload);
           break;
@@ -187,7 +290,7 @@ export function App() {
           break;
       }
     },
-    [upsertProject, upsertThread],
+    [selectedProjectId, upsertDecision, upsertProject, upsertThread],
   );
 
   const wsState = useDaemonWebSocket(handleWsEvent);
@@ -213,6 +316,15 @@ export function App() {
   );
 
   const selectedStream = selectedThreadId ? streamingByThread[selectedThreadId] : undefined;
+
+  const selectedCoordinator = selectedProjectId
+    ? coordinatorByProject[selectedProjectId] ?? null
+    : null;
+  const selectedCoordEvents = selectedProjectId ? coordEventsByProject[selectedProjectId] ?? [] : [];
+  const selectedCoordStream = selectedProjectId
+    ? coordStreamingByProject[selectedProjectId]
+    : undefined;
+  const selectedDecisions = selectedProjectId ? decisionsByProject[selectedProjectId] ?? [] : [];
 
   const handleTogglePin = async () => {
     if (!selectedProject) return;
@@ -252,18 +364,24 @@ export function App() {
 
       <CenterPanel
         project={selectedProject}
-        threads={projectThreads}
-        selectedThreadId={selectedThreadId}
+        coordinator={selectedCoordinator}
+        coordinatorEvents={selectedCoordEvents}
+        streamingText={selectedCoordStream?.assistant ?? ''}
+        streamingThinking={selectedCoordStream?.thinking ?? ''}
+        decisions={selectedDecisions}
         models={models}
         settings={settings}
         onSelectThread={(threadId) => {
           setSelectedThreadId(threadId);
           setRightTab('threads');
         }}
-        onThreadCreated={(thread) => {
-          upsertThread(thread);
-          setSelectedThreadId(thread.id);
-          setRightTab('threads');
+        onDecisionUpdated={upsertDecision}
+        onCoordinatorUpdated={(session) =>
+          setCoordinatorByProject((prev) => ({ ...prev, [session.projectId]: session }))
+        }
+        onCoordinatorReset={() => {
+          if (!selectedProjectId) return;
+          setCoordEventsByProject((prev) => ({ ...prev, [selectedProjectId]: [] }));
         }}
         onEditProject={() => setProjectModal({ open: true, mode: 'edit' })}
         onTogglePin={() => void handleTogglePin()}
@@ -301,6 +419,7 @@ export function App() {
           initialProject={projectModal.mode === 'edit' ? selectedProject : null}
           models={models}
           defaultModel={settings?.defaultModel ?? 'sonnet'}
+          defaultEffort={settings?.defaultEffort ?? 'medium'}
           defaultPermissionProfile={settings?.defaultPermissionProfile ?? 'confirm_destructive'}
           onClose={() => setProjectModal({ open: false, mode: 'create' })}
           onSaved={(saved) => {

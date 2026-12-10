@@ -1,4 +1,7 @@
 import type {
+  CoordinatorEventDto,
+  CoordinatorSessionDto,
+  DecisionCardDto,
   ProjectDto,
   ThreadDto,
   ThreadEventDto,
@@ -40,6 +43,30 @@ export type ServerWsEvent =
         delta: string;
         streamKind: 'assistant' | 'thinking';
       };
+    }
+  | {
+      type: 'coordinator:updated';
+      payload: CoordinatorSessionDto;
+    }
+  | {
+      type: 'coordinator:event';
+      payload: CoordinatorEventDto;
+    }
+  | {
+      type: 'coordinator:delta';
+      payload: {
+        projectId: string;
+        delta: string;
+        streamKind: 'assistant' | 'thinking';
+      };
+    }
+  | {
+      type: 'decision:created';
+      payload: DecisionCardDto;
+    }
+  | {
+      type: 'decision:updated';
+      payload: DecisionCardDto;
     }
   | {
       type: 'usage:updated';

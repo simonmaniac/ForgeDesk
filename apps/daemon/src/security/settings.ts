@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm';
 import {
   DEFAULT_CLAUDE_MODEL,
+  DEFAULT_EFFORT,
+  type EffortLevel,
   type PermissionProfile,
   type SettingsStatusDto,
   type UpdateSettingsInput,
@@ -46,6 +48,14 @@ export class SettingsService {
     return this.getSetting('defaultModel') || DEFAULT_CLAUDE_MODEL;
   }
 
+  getDefaultEffort(): EffortLevel {
+    const val = this.getSetting('defaultEffort');
+    if (val === 'low' || val === 'medium' || val === 'high') {
+      return val;
+    }
+    return DEFAULT_EFFORT;
+  }
+
   getDefaultPermissionProfile(): PermissionProfile {
     const val = this.getSetting('defaultPermissionProfile');
     if (
@@ -67,6 +77,7 @@ export class SettingsService {
       anthropicKeyMasked: keyInfo.masked,
       monthlyBudgetUsd: this.getMonthlyBudgetUsd(),
       defaultModel: this.getDefaultModel(),
+      defaultEffort: this.getDefaultEffort(),
       defaultPermissionProfile: this.getDefaultPermissionProfile(),
       dataDir: this.dataDir,
       platform: process.platform,
@@ -85,6 +96,9 @@ export class SettingsService {
     }
     if (input.defaultModel) {
       this.setSetting('defaultModel', input.defaultModel);
+    }
+    if (input.defaultEffort) {
+      this.setSetting('defaultEffort', input.defaultEffort);
     }
     if (input.defaultPermissionProfile) {
       this.setSetting('defaultPermissionProfile', input.defaultPermissionProfile);

@@ -1,10 +1,16 @@
 import type {
+  CoordinatorEventDto,
+  CoordinatorMessageInput,
+  CoordinatorSessionDto,
   CreateProjectInput,
   CreateTargetInput,
   CreateThreadInput,
+  DecisionCardDto,
   ModelDefinition,
+  ProjectContextFilesDto,
   ProjectDto,
   ProjectTargetDto,
+  ResolveDecisionInput,
   SettingsStatusDto,
   SteerThreadInput,
   TestKeyResultDto,
@@ -182,5 +188,55 @@ export const api = {
   deleteThread: (threadId: string) =>
     request<{ ok: boolean }>(`/api/threads/${threadId}`, {
       method: 'DELETE',
+    }),
+
+  // Coordinator
+  getCoordinator: (projectId: string) =>
+    request<{ session: CoordinatorSessionDto; events: CoordinatorEventDto[] }>(
+      `/api/projects/${projectId}/coordinator`,
+    ),
+  sendCoordinatorMessage: (projectId: string, input: CoordinatorMessageInput) =>
+    request<CoordinatorSessionDto>(`/api/projects/${projectId}/coordinator/message`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  abortCoordinator: (projectId: string) =>
+    request<{ ok: boolean; aborted: boolean }>(`/api/projects/${projectId}/coordinator/abort`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  resetCoordinator: (projectId: string) =>
+    request<CoordinatorSessionDto>(`/api/projects/${projectId}/coordinator/reset`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  // Decision Cards
+  listPendingDecisions: () => request<{ decisions: DecisionCardDto[] }>('/api/decisions/pending'),
+  listProjectDecisions: (projectId: string) =>
+    request<{ decisions: DecisionCardDto[] }>(`/api/projects/${projectId}/decisions`),
+  resolveDecision: (cardId: string, input: ResolveDecisionInput) =>
+    request<DecisionCardDto>(`/api/decisions/${cardId}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  dismissDecision: (cardId: string) =>
+    request<DecisionCardDto>(`/api/decisions/${cardId}/dismiss`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  // Project Context Files (INSTRUCTIONS.md & MEMORY.md)
+  getContextFiles: (projectId: string) =>
+    request<ProjectContextFilesDto>(`/api/projects/${projectId}/context`),
+  saveInstructions: (projectId: string, content: string) =>
+    request<ProjectContextFilesDto>(`/api/projects/${projectId}/context/instructions`, {
+      method: 'PUT',
+      body: JSON.stringify({ content }),
+    }),
+  saveMemory: (projectId: string, content: string) =>
+    request<ProjectContextFilesDto>(`/api/projects/${projectId}/context/memory`, {
+      method: 'PUT',
+      body: JSON.stringify({ content }),
     }),
 };

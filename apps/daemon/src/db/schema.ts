@@ -8,6 +8,7 @@ export const projects = sqliteTable('projects', {
   pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
   defaultEngine: text('default_engine').notNull().default('claude'),
   defaultModel: text('default_model').notNull().default('sonnet'),
+  defaultEffort: text('default_effort').notNull().default('medium'),
   permissionProfile: text('permission_profile').notNull().default('confirm_destructive'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
@@ -38,6 +39,7 @@ export const threads = sqliteTable('threads', {
   workingDirectory: text('working_directory'),
   engine: text('engine').notNull().default('claude'),
   model: text('model').notNull().default('sonnet'),
+  effort: text('effort').notNull().default('medium'),
   externalSessionId: text('external_session_id'),
   branchName: text('branch_name'),
   worktreePath: text('worktree_path'),
@@ -64,6 +66,56 @@ export const threadEvents = sqliteTable('thread_events', {
   content: text('content').notNull(),
   metadataJson: text('metadata_json'),
   createdAt: text('created_at').notNull(),
+});
+
+export const coordinatorSessions = sqliteTable('coordinator_sessions', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id')
+    .notNull()
+    .unique()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  status: text('status').notNull().default('idle'),
+  model: text('model').notNull().default('sonnet'),
+  effort: text('effort').notNull().default('medium'),
+  externalSessionId: text('external_session_id'),
+  totalCostUsd: real('total_cost_usd').notNull().default(0),
+  totalInputTokens: integer('total_input_tokens').notNull().default(0),
+  totalOutputTokens: integer('total_output_tokens').notNull().default(0),
+  totalCacheReadTokens: integer('total_cache_read_tokens').notNull().default(0),
+  totalCacheWriteTokens: integer('total_cache_write_tokens').notNull().default(0),
+  lastError: text('last_error'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const coordinatorEvents = sqliteTable('coordinator_events', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id')
+    .notNull()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  seq: integer('seq').notNull(),
+  type: text('type').notNull(),
+  title: text('title'),
+  content: text('content').notNull(),
+  metadataJson: text('metadata_json'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const decisionCards = sqliteTable('decision_cards', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id')
+    .notNull()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  threadId: text('thread_id').references(() => threads.id, { onDelete: 'set null' }),
+  title: text('title').notNull(),
+  summary: text('summary').notNull(),
+  optionsJson: text('options_json').notNull(),
+  allowFreeText: integer('allow_free_text', { mode: 'boolean' }).notNull().default(true),
+  status: text('status').notNull().default('pending'),
+  selectedKey: text('selected_key'),
+  freeTextAnswer: text('free_text_answer'),
+  createdAt: text('created_at').notNull(),
+  resolvedAt: text('resolved_at'),
 });
 
 export const usageLogs = sqliteTable('usage_logs', {

@@ -1,6 +1,10 @@
 export const ENGINE_IDS = ['claude'] as const;
 export type EngineId = (typeof ENGINE_IDS)[number];
 
+export const EFFORT_LEVELS = ['low', 'medium', 'high'] as const;
+export type EffortLevel = (typeof EFFORT_LEVELS)[number];
+export const DEFAULT_EFFORT: EffortLevel = 'medium';
+
 export const PERMISSION_PROFILES = [
   'read_only',
   'safe_auto',

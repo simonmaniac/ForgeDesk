@@ -11,12 +11,15 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_CLAUDE_MODEL,
+  DEFAULT_EFFORT,
   PERMISSION_PROFILES,
+  type EffortLevel,
   type ModelDefinition,
   type PermissionProfile,
   type ProjectDto,
 } from '@forgedesk/shared';
 import { api, type PathValidationResult } from '../api/client';
+import { EffortSelector } from './EffortSelector';
 import { FolderPickerModal } from './FolderPickerModal';
 import { PERMISSION_PROFILE_META } from './format';
 import { GitHubRepoModal } from './GitHubRepoModal';
@@ -26,6 +29,7 @@ interface ProjectModalProps {
   initialProject?: ProjectDto | null;
   models: ModelDefinition[];
   defaultModel: string;
+  defaultEffort?: EffortLevel;
   defaultPermissionProfile: PermissionProfile;
   onClose: () => void;
   onSaved: (project: ProjectDto) => void;
@@ -36,6 +40,7 @@ export function ProjectModal({
   initialProject,
   models,
   defaultModel,
+  defaultEffort = DEFAULT_EFFORT,
   defaultPermissionProfile,
   onClose,
   onSaved,
@@ -45,6 +50,9 @@ export function ProjectModal({
   const [pinned, setPinned] = useState(initialProject?.pinned ?? false);
   const [model, setModel] = useState(
     initialProject?.defaultModel ?? defaultModel ?? DEFAULT_CLAUDE_MODEL,
+  );
+  const [effort, setEffort] = useState<EffortLevel>(
+    initialProject?.defaultEffort ?? defaultEffort ?? DEFAULT_EFFORT,
   );
   const [permissionProfile, setPermissionProfile] = useState<PermissionProfile>(
     initialProject?.permissionProfile ?? defaultPermissionProfile,
@@ -116,6 +124,7 @@ export function ProjectModal({
           pinned,
           defaultEngine: 'claude',
           defaultModel: model,
+          defaultEffort: effort,
           permissionProfile,
         });
 
@@ -139,6 +148,7 @@ export function ProjectModal({
           description: description.trim(),
           pinned,
           defaultModel: model,
+          defaultEffort: effort,
           permissionProfile,
         });
         onSaved(updated);
@@ -338,6 +348,16 @@ export function ProjectModal({
             <p className="text-[11.5px] text-[#8a867e] leading-relaxed">
               {PERMISSION_PROFILE_META[permissionProfile].description}
             </p>
+
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[12px] font-medium text-[#d8d5ce]">Standard-Effort</div>
+                <div className="text-[11px] text-[#7c7870]">
+                  Denktiefe für Koordinator & neue Threads
+                </div>
+              </div>
+              <EffortSelector value={effort} onChange={setEffort} size="md" />
+            </div>
 
             <label className="flex items-center gap-2 text-[12.5px] text-[#d8d5ce] cursor-pointer">
               <input

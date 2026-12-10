@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS projects (
   pinned INTEGER NOT NULL DEFAULT 0,
   default_engine TEXT NOT NULL DEFAULT 'claude',
   default_model TEXT NOT NULL DEFAULT 'sonnet',
+  default_effort TEXT NOT NULL DEFAULT 'medium',
   permission_profile TEXT NOT NULL DEFAULT 'confirm_destructive',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -47,6 +48,7 @@ CREATE TABLE IF NOT EXISTS threads (
   working_directory TEXT,
   engine TEXT NOT NULL DEFAULT 'claude',
   model TEXT NOT NULL DEFAULT 'sonnet',
+  effort TEXT NOT NULL DEFAULT 'medium',
   external_session_id TEXT,
   branch_name TEXT,
   worktree_path TEXT,
@@ -78,6 +80,53 @@ CREATE TABLE IF NOT EXISTS thread_events (
 
 CREATE INDEX IF NOT EXISTS idx_thread_events_thread_seq ON thread_events(thread_id, seq);
 
+CREATE TABLE IF NOT EXISTS coordinator_sessions (
+  id TEXT PRIMARY KEY NOT NULL,
+  project_id TEXT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'idle',
+  model TEXT NOT NULL DEFAULT 'sonnet',
+  effort TEXT NOT NULL DEFAULT 'medium',
+  external_session_id TEXT,
+  total_cost_usd REAL NOT NULL DEFAULT 0,
+  total_input_tokens INTEGER NOT NULL DEFAULT 0,
+  total_output_tokens INTEGER NOT NULL DEFAULT 0,
+  total_cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  total_cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS coordinator_events (
+  id TEXT PRIMARY KEY NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  title TEXT,
+  content TEXT NOT NULL,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_coordinator_events_project_seq ON coordinator_events(project_id, seq);
+
+CREATE TABLE IF NOT EXISTS decision_cards (
+  id TEXT PRIMARY KEY NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  options_json TEXT NOT NULL,
+  allow_free_text INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'pending',
+  selected_key TEXT,
+  free_text_answer TEXT,
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_decision_cards_project_status ON decision_cards(project_id, status);
+
 CREATE TABLE IF NOT EXISTS usage_logs (
   id TEXT PRIMARY KEY NOT NULL,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -103,6 +152,18 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 `;
 
+function ensureColumn(
+  sqlite: Database.Database,
+  table: string,
+  column: string,
+  definition: string,
+): void {
+  const columns = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === column)) {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
 export function openDatabase(dbPath: string): DatabaseHandle {
   const sqlite = new Database(dbPath);
   sqlite.pragma('journal_mode = WAL');
@@ -110,11 +171,18 @@ export function openDatabase(dbPath: string): DatabaseHandle {
   sqlite.pragma('busy_timeout = 5000');
   sqlite.exec(INIT_SQL);
 
-  // If the daemon previously crashed mid-turn, mark stale running threads as idle so they can be resumed.
+  // Additive migrations for existing Phase 1 SQLite databases
+  ensureColumn(sqlite, 'projects', 'default_effort', "TEXT NOT NULL DEFAULT 'medium'");
+  ensureColumn(sqlite, 'threads', 'effort', "TEXT NOT NULL DEFAULT 'medium'");
+
+  // Recover any stale running states after daemon restart
   sqlite
     .prepare(
       `UPDATE threads SET status = 'idle', last_error = COALESCE(last_error, 'Daemon wurde neu gestartet') WHERE status IN ('running', 'queued')`,
     )
+    .run();
+  sqlite
+    .prepare(`UPDATE coordinator_sessions SET status = 'idle' WHERE status = 'running'`)
     .run();
 
   const db = drizzle(sqlite, { schema });

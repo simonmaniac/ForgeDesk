@@ -4,6 +4,7 @@ import os from 'node:os';
 import { asc, desc, eq, sql } from 'drizzle-orm';
 import type {
   CreateThreadInput,
+  EffortLevel,
   EngineId,
   PermissionProfile,
   SteerThreadInput,
@@ -17,6 +18,8 @@ import type { CostTracker } from '../costs/tracker.js';
 import type { AppDatabase } from '../db/index.js';
 import { projectTargets, threadEvents, threads } from '../db/schema.js';
 import type { EngineRegistry } from '../engines/registry.js';
+import type { ProjectContextStore } from '../workspace/context-files.js';
+import type { GitWorktreeManager } from '../workspace/worktree.js';
 import type { EventBus } from './event-bus.js';
 import type { ProjectService } from './project-service.js';
 
@@ -29,6 +32,8 @@ export class ThreadManager {
     private readonly engineRegistry: EngineRegistry,
     private readonly costTracker: CostTracker,
     private readonly eventBus: EventBus,
+    private readonly contextStore: ProjectContextStore,
+    private readonly worktreeManager: GitWorktreeManager,
   ) {}
 
   private toDto(row: typeof threads.$inferSelect): ThreadDto {
@@ -42,6 +47,7 @@ export class ThreadManager {
       workingDirectory: row.workingDirectory,
       engine: row.engine as EngineId,
       model: row.model,
+      effort: (row.effort as EffortLevel) || 'medium',
       externalSessionId: row.externalSessionId,
       branchName: row.branchName,
       worktreePath: row.worktreePath,
@@ -154,6 +160,10 @@ export class ThreadManager {
       : folderTargets.find((t) => t.isDefault) ?? folderTargets[0] ?? null;
 
     let workingDirectory = os.homedir();
+    let workspaceMode: WorkspaceMode = input.workspaceMode ?? 'direct_folder';
+    let branchName: string | null = null;
+    let worktreePath: string | null = null;
+
     if (chosenTarget && (chosenTarget.kind === 'local_folder' || chosenTarget.kind === 'git_repo')) {
       if (!fs.existsSync(chosenTarget.path)) {
         throw new Error(
@@ -161,6 +171,17 @@ export class ThreadManager {
         );
       }
       workingDirectory = chosenTarget.path;
+
+      if (workspaceMode === 'git_worktree' && chosenTarget.isGitRepo) {
+        const createdWt = this.worktreeManager.createWorktree(chosenTarget.path, input.title);
+        if (createdWt) {
+          workingDirectory = createdWt.worktreePath;
+          worktreePath = createdWt.worktreePath;
+          branchName = createdWt.branchName;
+        } else {
+          workspaceMode = 'direct_folder';
+        }
+      }
     }
 
     const additionalDirectories = folderTargets
@@ -171,6 +192,7 @@ export class ThreadManager {
     const now = new Date().toISOString();
     const engine: EngineId = input.engine ?? project.defaultEngine;
     const model = input.model ?? project.defaultModel;
+    const effort: EffortLevel = input.effort ?? project.defaultEffort ?? 'medium';
 
     this.db
       .insert(threads)
@@ -180,13 +202,14 @@ export class ThreadManager {
         targetId: chosenTarget?.id ?? null,
         title: input.title,
         status: 'running',
-        workspaceMode: input.workspaceMode ?? 'direct_folder',
+        workspaceMode,
         workingDirectory,
         engine,
         model,
+        effort,
         externalSessionId: null,
-        branchName: null,
-        worktreePath: null,
+        branchName,
+        worktreePath,
         prUrl: null,
         prNumber: null,
         totalCostUsd: 0,
@@ -206,14 +229,27 @@ export class ThreadManager {
 
     this.appendEvent(threadId, 'user_message', input.prompt, 'Aufgabe gestartet', {
       model,
+      effort,
       workingDirectory,
+      branchName,
     });
+
+    if (branchName && worktreePath) {
+      this.appendEvent(
+        threadId,
+        'status',
+        `Isolierter Git-Worktree auf Branch "${branchName}" erstellt (${worktreePath})`,
+        'Git-Worktree aktiv',
+        { branchName, worktreePath },
+      );
+    }
 
     void this.executeTurn({
       threadId,
       projectId,
       prompt: input.prompt,
       model,
+      effort,
       engine,
       workingDirectory,
       additionalDirectories,
@@ -239,6 +275,7 @@ export class ThreadManager {
     }
 
     const nextModel = input.model ?? thread.model;
+    const nextEffort: EffortLevel = input.effort ?? thread.effort ?? project.defaultEffort ?? 'medium';
     const now = new Date().toISOString();
 
     this.db
@@ -246,6 +283,7 @@ export class ThreadManager {
       .set({
         status: 'running',
         model: nextModel,
+        effort: nextEffort,
         lastError: null,
         updatedAt: now,
       })
@@ -258,6 +296,7 @@ export class ThreadManager {
 
     this.appendEvent(threadId, 'user_message', input.prompt, 'Steuerung', {
       model: nextModel,
+      effort: nextEffort,
       resumedSessionId: thread.externalSessionId,
     });
 
@@ -280,6 +319,7 @@ export class ThreadManager {
       projectId: thread.projectId,
       prompt: input.prompt,
       model: nextModel,
+      effort: nextEffort,
       engine: thread.engine,
       workingDirectory,
       additionalDirectories,
@@ -303,6 +343,18 @@ export class ThreadManager {
     this.abortThread(threadId);
     const existing = this.getThread(threadId);
     if (!existing) return false;
+
+    if (existing.worktreePath) {
+      const target = existing.targetId
+        ? this.db
+            .select()
+            .from(projectTargets)
+            .where(eq(projectTargets.id, existing.targetId))
+            .get()
+        : null;
+      this.worktreeManager.removeWorktree(target?.path ?? null, existing.worktreePath);
+    }
+
     this.db.delete(threads).where(eq(threads.id, threadId)).run();
     this.projectService.emitProjectUpdated(existing.projectId);
     return true;
@@ -320,6 +372,7 @@ export class ThreadManager {
     projectId: string;
     prompt: string;
     model: string;
+    effort: EffortLevel;
     engine: EngineId;
     workingDirectory: string;
     additionalDirectories: string[];
@@ -352,15 +405,26 @@ export class ThreadManager {
         .map((t) => `- ${t.label}: ${t.path}`)
         .join('\n');
 
-      const systemContext = infraNotes
-        ? `ForgeDesk Projektkontext (weitere Infrastruktur-Ziele):\n${infraNotes}`
-        : undefined;
+      const contextFiles = this.contextStore.readAll(params.projectId);
+      const contextSections: string[] = [];
+      if (contextFiles.instructions.trim()) {
+        contextSections.push(`=== INSTRUCTIONS.md ===\n${contextFiles.instructions.trim()}`);
+      }
+      if (contextFiles.memory.trim()) {
+        contextSections.push(`=== MEMORY.md ===\n${contextFiles.memory.trim()}`);
+      }
+      if (infraNotes) {
+        contextSections.push(`=== Infrastruktur-Ziele ===\n${infraNotes}`);
+      }
+
+      const systemContext = contextSections.length > 0 ? contextSections.join('\n\n') : undefined;
 
       const result = await adapter.runTurn(
         {
           threadId: params.threadId,
           prompt: params.prompt,
           model: params.model,
+          effort: params.effort,
           workingDirectory: params.workingDirectory,
           additionalDirectories: params.additionalDirectories,
           permissionProfile: params.permissionProfile,
@@ -392,7 +456,6 @@ export class ThreadManager {
             });
           },
           onEvent: (event) => {
-            // Avoid flooding SQLite with repetitive ephemeral progress pings
             if (event.metadata?.ephemeralProgress) {
               this.eventBus.emit({
                 type: 'thread:event',
@@ -420,7 +483,6 @@ export class ThreadManager {
         },
       );
 
-      // Compute per-turn deltas safely whether the engine reports cumulative or per-turn totals
       let deltaCostUsd = result.usage.costUsd;
       let deltaInputTokens = result.usage.inputTokens;
       let deltaOutputTokens = result.usage.outputTokens;

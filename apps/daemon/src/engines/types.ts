@@ -1,14 +1,18 @@
-import type { EngineId, PermissionProfile, ThreadEventType } from '@forgedesk/shared';
+import type { EffortLevel, EngineId, PermissionProfile, ThreadEventType } from '@forgedesk/shared';
 
 export interface EngineTurnRequest {
   threadId: string;
   prompt: string;
   model: string;
+  effort?: EffortLevel;
   workingDirectory: string;
   additionalDirectories?: string[];
   permissionProfile: PermissionProfile;
   resumeSessionId?: string | null;
   systemContext?: string;
+  mcpServers?: Record<string, unknown>;
+  allowedTools?: string[];
+  disallowedTools?: string[];
   abortSignal?: AbortSignal;
 }
 

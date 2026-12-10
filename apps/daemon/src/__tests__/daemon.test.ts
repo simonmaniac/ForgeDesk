@@ -244,4 +244,74 @@ describe('ForgeDesk Daemon Core', () => {
     expect(usage.monthlyBudgetUsd).toBe(200);
     expect(usage.cacheHitRate).toBeGreaterThan(0);
   });
+
+  it('runs coordinator chat with effort, manages decision cards, and persists INSTRUCTIONS.md & MEMORY.md', async () => {
+    const dir = makeTempDir();
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const mockAdapter = new MockClaudeAdapter();
+    const ctx: DaemonServerContext = await createDaemonServer({
+      config: { dataDir: dir },
+      adapters: [mockAdapter],
+    });
+    cleanups.push(() => ctx.close());
+
+    const projRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      payload: {
+        name: 'Koordinator Test',
+        defaultEffort: 'high',
+      },
+    });
+    expect(projRes.statusCode).toBe(201);
+    const project = projRes.json();
+    expect(project.defaultEffort).toBe('high');
+
+    // Update INSTRUCTIONS.md & MEMORY.md
+    const instrRes = await ctx.app.inject({
+      method: 'PUT',
+      url: `/api/projects/${project.id}/context/instructions`,
+      payload: { content: '# Regeln\nImmer TypeScript strict nutzen.' },
+    });
+    expect(instrRes.statusCode).toBe(200);
+    expect(instrRes.json().instructions).toContain('TypeScript strict');
+
+    // Send Coordinator message with effort='low'
+    const msgRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/projects/${project.id}/coordinator/message`,
+      payload: {
+        prompt: 'Gibt es schon Threads im Projekt?',
+        effort: 'low',
+      },
+    });
+    expect(msgRes.statusCode).toBe(200);
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(mockAdapter.calls).toHaveLength(1);
+    expect(mockAdapter.calls[0]?.effort).toBe('low');
+    expect(mockAdapter.calls[0]?.mcpServers).toBeDefined();
+
+    // Create & resolve a Decision Card
+    const card = ctx.decisionService.createCard({
+      projectId: project.id,
+      title: 'Datenbank-Wahl',
+      summary: 'Welche DB sollen wir nutzen?',
+      options: [
+        { key: 'A', label: 'SQLite', recommended: true },
+        { key: 'B', label: 'Postgres' },
+      ],
+    });
+    expect(card.status).toBe('pending');
+
+    const resolveRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/decisions/${card.id}/resolve`,
+      payload: { selectedKey: 'A' },
+    });
+    expect(resolveRes.statusCode).toBe(200);
+    expect(resolveRes.json().status).toBe('resolved');
+    expect(resolveRes.json().selectedKey).toBe('A');
+  });
 });

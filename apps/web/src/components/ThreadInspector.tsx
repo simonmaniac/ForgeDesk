@@ -1,19 +1,23 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   Brain,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
+  FileText,
   Folder,
   FolderGit2,
   FolderOpen,
   FolderSearch,
+  GitBranch,
   Github,
   Loader2,
   Plus,
   RefreshCw,
+  Save,
   Send,
   Server,
   Square,
@@ -23,14 +27,17 @@ import {
 } from 'lucide-react';
 import {
   PERMISSION_PROFILES,
+  type EffortLevel,
   type ModelDefinition,
   type PermissionProfile,
+  type ProjectContextFilesDto,
   type ProjectDto,
   type TargetKind,
   type ThreadDto,
   type ThreadEventDto,
 } from '@forgedesk/shared';
 import { api, type PathValidationResult } from '../api/client';
+import { EffortSelector } from './EffortSelector';
 import { FolderPickerModal } from './FolderPickerModal';
 import {
   formatTokens,
@@ -228,6 +235,7 @@ export function ThreadInspector({
 }: ThreadInspectorProps) {
   const [steerPrompt, setSteerPrompt] = useState('');
   const [steerModel, setSteerModel] = useState('');
+  const [steerEffort, setSteerEffort] = useState<EffortLevel>('medium');
   const [steering, setSteering] = useState(false);
   const [steerError, setSteerError] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -243,14 +251,38 @@ export function ThreadInspector({
   const [targetGithubOpen, setTargetGithubOpen] = useState(false);
   const [targetError, setTargetError] = useState<string | null>(null);
 
+  // INSTRUCTIONS.md & MEMORY.md state
+  const [contextFiles, setContextFiles] = useState<ProjectContextFilesDto | null>(null);
+  const [instructionsDraft, setInstructionsDraft] = useState('');
+  const [memoryDraft, setMemoryDraft] = useState('');
+  const [savingContext, setSavingContext] = useState<'instructions' | 'memory' | null>(null);
+  const [contextSavedMsg, setContextSavedMsg] = useState<string | null>(null);
+
   const streamEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (selectedThread) {
       setSteerModel(selectedThread.model);
+      setSteerEffort(selectedThread.effort || 'medium');
       setSteerError(null);
     }
-  }, [selectedThread?.id, selectedThread?.model]);
+  }, [selectedThread?.id, selectedThread?.model, selectedThread?.effort]);
+
+  // Load INSTRUCTIONS.md & MEMORY.md when entering Kontext tab or switching project
+  useEffect(() => {
+    if (!project || activeTab !== 'context') return;
+    void (async () => {
+      try {
+        const files = await api.getContextFiles(project.id);
+        setContextFiles(files);
+        setInstructionsDraft(files.instructions);
+        setMemoryDraft(files.memory);
+        setContextSavedMsg(null);
+      } catch {
+        // Ignore
+      }
+    })();
+  }, [project?.id, activeTab]);
 
   // Live elapsed timer while thread is running
   useEffect(() => {
@@ -272,7 +304,6 @@ export function ThreadInspector({
     streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [events.length, streamingText, streamingThinking]);
 
-  // Pair tool_use events with their matching tool_result by toolUseId
   const pairedStream = useMemo(() => {
     const resultByToolId = new Map<string, ThreadEventDto>();
     const consumedResultIds = new Set<string>();
@@ -308,6 +339,7 @@ export function ThreadInspector({
       await api.steerThread(selectedThread.id, {
         prompt: steerPrompt.trim(),
         model: steerModel || selectedThread.model,
+        effort: steerEffort,
       });
       setSteerPrompt('');
     } catch (err) {
@@ -329,7 +361,7 @@ export function ThreadInspector({
     try {
       await api.abortThread(selectedThread.id);
     } catch {
-      // Ignore abort errors
+      // Ignore
     }
   };
 
@@ -427,6 +459,26 @@ export function ThreadInspector({
     }
   };
 
+  const handleSaveContextFile = async (which: 'instructions' | 'memory') => {
+    if (!project) return;
+    setSavingContext(which);
+    setContextSavedMsg(null);
+    try {
+      const updated =
+        which === 'instructions'
+          ? await api.saveInstructions(project.id, instructionsDraft)
+          : await api.saveMemory(project.id, memoryDraft);
+      setContextFiles(updated);
+      setContextSavedMsg(
+        which === 'instructions' ? 'INSTRUCTIONS.md gespeichert' : 'MEMORY.md gespeichert',
+      );
+    } finally {
+      setSavingContext(null);
+    }
+  };
+
+  const hasSteerModelOption = models.some((m) => m.id === steerModel);
+
   return (
     <section className="w-[46%] min-w-[420px] max-w-[740px] h-full bg-[#161614] flex flex-col overflow-hidden">
       {/* Top Tabs */}
@@ -452,310 +504,415 @@ export function ThreadInspector({
                 : 'text-[#8f8b83] hover:text-[#eceae4]'
             }`}
           >
-            Kontext ({project?.targets.length ?? 0})
+            Kontext (MEMORY / Repos)
           </button>
         </div>
-
-        {activeTab === 'threads' && threads.length > 1 && (
-          <select
-            value={selectedThread?.id ?? ''}
-            onChange={(e) => onSelectThread(e.target.value)}
-            className="bg-[#1e1d1b] border border-white/[0.08] rounded-md px-2 py-1 text-[11.5px] text-[#cfcbb8] max-w-[200px]"
-          >
-            {threads.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title}
-              </option>
-            ))}
-          </select>
-        )}
       </div>
 
-      {/* TAB 1: THREAD INSPECTOR */}
+      {/* TAB 1: THREADS + INSPECTOR */}
       {activeTab === 'threads' ? (
-        !selectedThread ? (
-          <div className="flex-1 flex items-center justify-center p-8 text-center">
-            <div className="max-w-xs space-y-2">
-              <Terminal className="w-6 h-6 mx-auto text-[#6d6962]" />
-              <p className="text-[13.5px] font-medium text-[#b5b1a8]">Kein Thread ausgewählt</p>
-              <p className="text-[12px] text-[#76726a] leading-relaxed">
-                Wähle links einen Thread aus oder starte eine neue Aufgabe, um Live-Tool-Ausgaben,
-                Kosten und Antworten in Echtzeit zu verfolgen.
-              </p>
-            </div>
-          </div>
-        ) : (
-          <>
-            {/* Thread Sub-Header */}
-            <div className="px-4 py-3 border-b border-white/[0.07] bg-[#191816] shrink-0 space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        THREAD_STATUS_META[selectedThread.status].dotClass
-                      }`}
-                    />
-                    <h3 className="text-[14px] font-semibold text-[#f4f2ec] truncate">
-                      {selectedThread.title}
-                    </h3>
-                  </div>
-                  {selectedThread.workingDirectory && (
-                    <p className="mt-0.5 text-[11px] font-mono text-[#7c7870] truncate">
-                      {selectedThread.workingDirectory}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {selectedThread.status === 'running' ? (
-                    <>
-                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#d97757]/15 text-[#e68a6b] text-[11.5px] font-mono">
-                        <Clock className="w-3 h-3" />
-                        {elapsedSec}s
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleAbort()}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#d9655b]/15 hover:bg-[#d9655b]/25 text-[#e88c84] text-[11.5px] font-medium cursor-pointer"
-                      >
-                        <Square className="w-3 h-3 fill-current" />
-                        Stopp
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteThread()}
-                      title="Thread löschen"
-                      className="p-1.5 rounded-md text-[#7c7870] hover:text-[#e37d74] hover:bg-[#d9655b]/10 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 flex-wrap text-[11px] text-[#8f8b83]">
-                <span className="font-mono text-[#d8d5ce]">{formatUsd(selectedThread.totalCostUsd)}</span>
-                <span>·</span>
-                <span className="font-mono">
-                  In {formatTokens(selectedThread.totalInputTokens)} / Out{' '}
-                  {formatTokens(selectedThread.totalOutputTokens)}
-                </span>
-                {selectedThread.totalCacheReadTokens > 0 && (
-                  <>
-                    <span>·</span>
-                    <span className="font-mono text-[#6bb88b]">
-                      Cache {formatTokens(selectedThread.totalCacheReadTokens)}
-                    </span>
-                  </>
-                )}
-                {selectedThread.externalSessionId && (
-                  <>
-                    <span>·</span>
-                    <span
-                      className="inline-flex items-center gap-1 font-mono text-[#7c7870]"
-                      title={selectedThread.externalSessionId}
-                    >
-                      <RefreshCw className="w-3 h-3 text-[#6bb88b]" />
-                      {selectedThread.externalSessionId.slice(0, 8)}
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Live Activity Stream */}
-            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-              {pairedStream.map(({ event, toolResult }) => {
-                if (event.type === 'user_message') {
-                  return (
-                    <div
-                      key={event.id}
-                      className="rounded-xl bg-[#242320] border border-white/[0.08] px-3.5 py-2.5"
-                    >
-                      <div className="flex items-center justify-between text-[10.5px] text-[#8f8b83] mb-1">
-                        <span className="font-medium text-[#d97757]">Du</span>
-                        <span>{event.title ?? 'Nachricht'}</span>
-                      </div>
-                      <div className="text-[13px] text-[#f2f0ea] whitespace-pre-wrap break-words">
-                        {event.content}
-                      </div>
-                    </div>
-                  );
-                }
-
-                if (event.type === 'thinking') {
-                  return <CollapsibleThinking key={event.id} content={event.content} />;
-                }
-
-                if (event.type === 'tool_use') {
-                  return (
-                    <CollapsibleToolCard
-                      key={event.id}
-                      toolEvent={event}
-                      resultEvent={toolResult}
-                      threadRunning={selectedThread.status === 'running'}
-                    />
-                  );
-                }
-
-                if (event.type === 'tool_result') {
-                  return (
-                    <div
-                      key={event.id}
-                      className="rounded-lg bg-[#131312] border border-white/[0.07] p-2.5 text-[11.5px] font-mono text-[#c5c1b8] whitespace-pre-wrap"
-                    >
-                      {event.content}
-                    </div>
-                  );
-                }
-
-                if (event.type === 'assistant_message') {
-                  return (
-                    <div
-                      key={event.id}
-                      className="rounded-xl bg-[#1b1a18] border border-white/[0.06] px-3.5 py-3"
-                    >
-                      <FormattedMessage text={event.content} />
-                    </div>
-                  );
-                }
-
-                if (event.type === 'error') {
-                  return (
-                    <div
-                      key={event.id}
-                      className="rounded-lg bg-[#d9655b]/12 border border-[#d9655b]/30 px-3.5 py-2.5 text-[12.5px] text-[#eda099] whitespace-pre-wrap"
-                    >
-                      <div className="font-semibold mb-0.5 flex items-center gap-1.5">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        {event.title || 'Fehler'}
-                      </div>
-                      {event.content}
-                    </div>
-                  );
-                }
-
-                if (event.type === 'result') {
-                  return (
-                    <div
-                      key={event.id}
-                      className="flex items-center gap-2 text-[11px] font-mono text-[#7c7870] py-1"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#5ea87d] shrink-0" />
-                      <span>{event.content}</span>
-                    </div>
-                  );
-                }
-
+        <>
+          {/* Compact Thread Switcher Strip */}
+          {threads.length > 0 && (
+            <div className="px-3 py-2 border-b border-white/[0.08] bg-[#141413] flex items-center gap-1.5 overflow-x-auto shrink-0">
+              {threads.map((t) => {
+                const active = t.id === selectedThread?.id;
+                const meta = THREAD_STATUS_META[t.status];
                 return (
-                  <div
-                    key={event.id}
-                    className="text-[11.5px] text-[#8a867e] flex items-center gap-2 px-1"
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => onSelectThread(t.id)}
+                    title={`${t.title} · ${meta.label} · ${formatUsd(t.totalCostUsd)}`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] border transition-colors shrink-0 max-w-[210px] cursor-pointer ${
+                      active
+                        ? 'bg-[#252420] border-[#d97757]/50 text-[#f4f2ec]'
+                        : 'bg-[#1a1917] hover:bg-[#21201d] border-white/[0.07] text-[#a8a49b]'
+                    }`}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#7c7870] shrink-0" />
-                    <span>
-                      {event.title ? <strong className="text-[#b5b1a8]">{event.title}: </strong> : null}
-                      {event.content}
-                    </span>
-                  </div>
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} />
+                    <span className="truncate font-medium">{t.title}</span>
+                  </button>
                 );
               })}
-
-              {/* Live Streaming Buffer */}
-              {streamingThinking && (
-                <div className="rounded-lg bg-[#191816] border border-white/[0.06] px-3 py-2 text-[12px] text-[#8f8b83]">
-                  <div className="flex items-center gap-1.5 mb-1 text-[11px] text-[#a8a49b]">
-                    <Brain className="w-3.5 h-3.5 animate-pulse" />
-                    Denkt nach…
-                  </div>
-                  <div className="whitespace-pre-wrap max-h-36 overflow-y-auto">
-                    {streamingThinking}
-                  </div>
-                </div>
-              )}
-
-              {streamingText && (
-                <div className="rounded-xl bg-[#1b1a18] border border-[#d97757]/25 px-3.5 py-3">
-                  <FormattedMessage text={streamingText} />
-                </div>
-              )}
-
-              {selectedThread.status === 'running' && !streamingText && (
-                <div className="flex items-center gap-2 text-[12px] text-[#a8a49b] py-1">
-                  <Loader2 className="w-3.5 h-3.5 text-[#d97757] animate-spin" />
-                  <span>Claude arbeitet im lokalen Verzeichnis…</span>
-                </div>
-              )}
-
-              <div ref={streamEndRef} />
             </div>
+          )}
 
-            {/* Bottom Steer Input */}
-            <form
-              onSubmit={handleSteer}
-              className="p-3.5 border-t border-white/[0.08] bg-[#191816] space-y-2 shrink-0"
-            >
-              {steerError && (
-                <div className="p-2 rounded-lg bg-[#d9655b]/12 border border-[#d9655b]/30 text-[11.5px] text-[#e88c84]">
-                  {steerError}
+          {!selectedThread ? (
+            <div className="flex-1 flex items-center justify-center p-8 text-center">
+              <div className="max-w-xs space-y-2">
+                <Terminal className="w-6 h-6 mx-auto text-[#6d6962]" />
+                <p className="text-[13.5px] font-medium text-[#b5b1a8]">Noch keine Worker-Threads</p>
+                <p className="text-[12px] text-[#76726a] leading-relaxed">
+                  Schreib einfach links mit dem Koordinator. Sobald eine größere oder schreibende
+                  Aufgabe ansteht, startet er hier automatisch einen Thread mit Live-Tool-Ausgaben.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Thread Sub-Header */}
+              <div className="px-4 py-3 border-b border-white/[0.07] bg-[#191816] shrink-0 space-y-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          THREAD_STATUS_META[selectedThread.status].dotClass
+                        }`}
+                      />
+                      <h3 className="text-[14px] font-semibold text-[#f4f2ec] truncate">
+                        {selectedThread.title}
+                      </h3>
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 flex-wrap text-[11px] text-[#7c7870]">
+                      {selectedThread.branchName && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#5ea87d]/12 text-[#7cc89c] font-mono">
+                          <GitBranch className="w-3 h-3" />
+                          {selectedThread.branchName}
+                        </span>
+                      )}
+                      {selectedThread.workingDirectory && (
+                        <span className="font-mono truncate max-w-[320px]">
+                          {selectedThread.workingDirectory}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {selectedThread.status === 'running' ? (
+                      <>
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#d97757]/15 text-[#e68a6b] text-[11.5px] font-mono">
+                          <Clock className="w-3 h-3" />
+                          {elapsedSec}s
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleAbort()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#d9655b]/15 hover:bg-[#d9655b]/25 text-[#e88c84] text-[11.5px] font-medium cursor-pointer"
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          Stopp
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteThread()}
+                        title="Thread & ggf. Worktree löschen"
+                        className="p-1.5 rounded-md text-[#7c7870] hover:text-[#e37d74] hover:bg-[#d9655b]/10 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              )}
 
-              <div className="rounded-xl bg-[#141413] border border-white/[0.1] focus-within:border-[#d97757]/55 transition-colors">
-                <textarea
-                  id="input-steer-thread"
-                  rows={2}
-                  value={steerPrompt}
-                  onChange={(e) => setSteerPrompt(e.target.value)}
-                  onKeyDown={handleSteerKeyDown}
-                  disabled={selectedThread.status === 'running'}
-                  placeholder={
-                    selectedThread.status === 'running'
-                      ? 'Thread läuft… (Stopp zum Abbrechen)'
-                      : 'Diesen Thread steuern… (Enter zum Senden, Shift+Enter für Zeilenumbruch)'
-                  }
-                  className="w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[12.5px] text-[#f2f0ea] placeholder:text-[#6d6962] focus:outline-none disabled:opacity-50"
-                />
-                <div className="px-2.5 pb-2 flex items-center justify-between gap-2">
-                  <select
-                    value={steerModel}
-                    onChange={(e) => setSteerModel(e.target.value)}
-                    disabled={selectedThread.status === 'running'}
-                    className="bg-[#1d1c1a] border border-white/[0.08] rounded-md px-2 py-1 text-[11px] text-[#cfcbb8] disabled:opacity-50"
-                  >
-                    {models.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  <button
-                    id="btn-steer-thread"
-                    type="submit"
-                    disabled={
-                      steering || selectedThread.status === 'running' || !steerPrompt.trim()
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d97757] hover:bg-[#e48667] disabled:opacity-40 text-[#141413] text-[12px] font-semibold transition-colors cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    Senden
-                  </button>
+                <div className="flex items-center gap-2.5 flex-wrap text-[11px] text-[#8f8b83]">
+                  <span className="font-mono text-[#d8d5ce]">
+                    {formatUsd(selectedThread.totalCostUsd)}
+                  </span>
+                  <span>·</span>
+                  <span className="font-mono">
+                    In {formatTokens(selectedThread.totalInputTokens)} / Out{' '}
+                    {formatTokens(selectedThread.totalOutputTokens)}
+                  </span>
+                  {selectedThread.totalCacheReadTokens > 0 && (
+                    <>
+                      <span>·</span>
+                      <span className="font-mono text-[#6bb88b]">
+                        Cache {formatTokens(selectedThread.totalCacheReadTokens)}
+                      </span>
+                    </>
+                  )}
+                  {selectedThread.externalSessionId && (
+                    <>
+                      <span>·</span>
+                      <span
+                        className="inline-flex items-center gap-1 font-mono text-[#7c7870]"
+                        title={selectedThread.externalSessionId}
+                      >
+                        <RefreshCw className="w-3 h-3 text-[#6bb88b]" />
+                        {selectedThread.externalSessionId.slice(0, 8)}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
-            </form>
-          </>
-        )
+
+              {/* Live Activity Stream */}
+              <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+                {pairedStream.map(({ event, toolResult }) => {
+                  if (event.type === 'user_message') {
+                    return (
+                      <div
+                        key={event.id}
+                        className="rounded-xl bg-[#242320] border border-white/[0.08] px-3.5 py-2.5"
+                      >
+                        <div className="flex items-center justify-between text-[10.5px] text-[#8f8b83] mb-1">
+                          <span className="font-medium text-[#d97757]">Auftrag</span>
+                          <span>{event.title ?? 'Nachricht'}</span>
+                        </div>
+                        <div className="text-[13px] text-[#f2f0ea] whitespace-pre-wrap break-words">
+                          {event.content}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (event.type === 'thinking') {
+                    return <CollapsibleThinking key={event.id} content={event.content} />;
+                  }
+
+                  if (event.type === 'tool_use') {
+                    return (
+                      <CollapsibleToolCard
+                        key={event.id}
+                        toolEvent={event}
+                        resultEvent={toolResult}
+                        threadRunning={selectedThread.status === 'running'}
+                      />
+                    );
+                  }
+
+                  if (event.type === 'tool_result') {
+                    return (
+                      <div
+                        key={event.id}
+                        className="rounded-lg bg-[#131312] border border-white/[0.07] p-2.5 text-[11.5px] font-mono text-[#c5c1b8] whitespace-pre-wrap"
+                      >
+                        {event.content}
+                      </div>
+                    );
+                  }
+
+                  if (event.type === 'assistant_message') {
+                    return (
+                      <div
+                        key={event.id}
+                        className="rounded-xl bg-[#1b1a18] border border-white/[0.06] px-3.5 py-3"
+                      >
+                        <FormattedMessage text={event.content} />
+                      </div>
+                    );
+                  }
+
+                  if (event.type === 'error') {
+                    return (
+                      <div
+                        key={event.id}
+                        className="rounded-lg bg-[#d9655b]/12 border border-[#d9655b]/30 px-3.5 py-2.5 text-[12.5px] text-[#eda099] whitespace-pre-wrap"
+                      >
+                        <div className="font-semibold mb-0.5 flex items-center gap-1.5">
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                          {event.title || 'Fehler'}
+                        </div>
+                        {event.content}
+                      </div>
+                    );
+                  }
+
+                  if (event.type === 'result') {
+                    return (
+                      <div
+                        key={event.id}
+                        className="flex items-center gap-2 text-[11px] font-mono text-[#7c7870] py-1"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#5ea87d] shrink-0" />
+                        <span>{event.content}</span>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={event.id}
+                      className="text-[11.5px] text-[#8a867e] flex items-center gap-2 px-1"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#7c7870] shrink-0" />
+                      <span>
+                        {event.title ? (
+                          <strong className="text-[#b5b1a8]">{event.title}: </strong>
+                        ) : null}
+                        {event.content}
+                      </span>
+                    </div>
+                  );
+                })}
+
+                {streamingThinking && (
+                  <div className="rounded-lg bg-[#191816] border border-white/[0.06] px-3 py-2 text-[12px] text-[#8f8b83]">
+                    <div className="flex items-center gap-1.5 mb-1 text-[11px] text-[#a8a49b]">
+                      <Brain className="w-3.5 h-3.5 animate-pulse" />
+                      Denkt nach…
+                    </div>
+                    <div className="whitespace-pre-wrap max-h-36 overflow-y-auto">
+                      {streamingThinking}
+                    </div>
+                  </div>
+                )}
+
+                {streamingText && (
+                  <div className="rounded-xl bg-[#1b1a18] border border-[#d97757]/25 px-3.5 py-3">
+                    <FormattedMessage text={streamingText} />
+                  </div>
+                )}
+
+                {selectedThread.status === 'running' && !streamingText && (
+                  <div className="flex items-center gap-2 text-[12px] text-[#a8a49b] py-1">
+                    <Loader2 className="w-3.5 h-3.5 text-[#d97757] animate-spin" />
+                    <span>Worker-Thread arbeitet im Verzeichnis…</span>
+                  </div>
+                )}
+
+                <div ref={streamEndRef} />
+              </div>
+
+              {/* Bottom Steer Input with Model + Effort Selector */}
+              <form
+                onSubmit={handleSteer}
+                className="p-3.5 border-t border-white/[0.08] bg-[#191816] space-y-2 shrink-0"
+              >
+                {steerError && (
+                  <div className="p-2 rounded-lg bg-[#d9655b]/12 border border-[#d9655b]/30 text-[11.5px] text-[#e88c84]">
+                    {steerError}
+                  </div>
+                )}
+
+                <div className="rounded-xl bg-[#141413] border border-white/[0.1] focus-within:border-[#d97757]/55 transition-colors">
+                  <textarea
+                    id="input-steer-thread"
+                    rows={2}
+                    value={steerPrompt}
+                    onChange={(e) => setSteerPrompt(e.target.value)}
+                    onKeyDown={handleSteerKeyDown}
+                    disabled={selectedThread.status === 'running'}
+                    placeholder={
+                      selectedThread.status === 'running'
+                        ? 'Thread läuft… (Stopp zum Abbrechen)'
+                        : 'Diesen Thread direkt steuern… (Enter zum Senden)'
+                    }
+                    className="w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[12.5px] text-[#f2f0ea] placeholder:text-[#6d6962] focus:outline-none disabled:opacity-50"
+                  />
+                  <div className="px-2.5 pb-2 flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <select
+                        value={steerModel}
+                        onChange={(e) => setSteerModel(e.target.value)}
+                        disabled={selectedThread.status === 'running'}
+                        className="bg-[#1d1c1a] border border-white/[0.08] rounded-md px-2 py-1 text-[11px] text-[#cfcbb8] disabled:opacity-50 max-w-[160px]"
+                      >
+                        {!hasSteerModelOption && steerModel && (
+                          <option value={steerModel}>{steerModel}</option>
+                        )}
+                        {models.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      <EffortSelector
+                        value={steerEffort}
+                        onChange={setSteerEffort}
+                        disabled={selectedThread.status === 'running'}
+                      />
+                    </div>
+
+                    <button
+                      id="btn-steer-thread"
+                      type="submit"
+                      disabled={
+                        steering || selectedThread.status === 'running' || !steerPrompt.trim()
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d97757] hover:bg-[#e48667] disabled:opacity-40 text-[#141413] text-[12px] font-semibold transition-colors cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      Senden
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </>
+          )}
+        </>
       ) : (
-        /* TAB 2: KONTEXT (REPOS, ORDNER, INFRA & PERMISSION PROFILE) */
+        /* TAB 2: KONTEXT (REPOS, INSTRUCTIONS.md, MEMORY.md & PERMISSION PROFILE) */
         <div className="flex-1 overflow-y-auto p-4 space-y-5">
           {!project ? (
             <p className="text-[12.5px] text-[#7c7870]">Bitte wähle zuerst ein Projekt aus.</p>
           ) : (
             <>
+              {/* INSTRUCTIONS.md & MEMORY.md Editors */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[11.5px] font-semibold uppercase tracking-wider text-[#7c7870]">
+                    Geteilter Projektkontext (Koordinator & Threads)
+                  </h3>
+                  {contextSavedMsg && (
+                    <span className="text-[11px] text-[#7cc89c]">{contextSavedMsg}</span>
+                  )}
+                </div>
+
+                {/* INSTRUCTIONS.md */}
+                <div className="rounded-xl bg-[#1b1a18] border border-white/[0.08] p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#f2f0ea]">
+                      <FileText className="w-3.5 h-3.5 text-[#d97757]" />
+                      INSTRUCTIONS.md
+                    </span>
+                    <button
+                      type="button"
+                      disabled={
+                        savingContext === 'instructions' ||
+                        instructionsDraft === contextFiles?.instructions
+                      }
+                      onClick={() => void handleSaveContextFile('instructions')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#2a2925] hover:bg-[#35342f] disabled:opacity-40 text-[11px] text-[#eceae4] cursor-pointer"
+                    >
+                      <Save className="w-3 h-3" />
+                      Speichern
+                    </button>
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={instructionsDraft}
+                    onChange={(e) => setInstructionsDraft(e.target.value)}
+                    placeholder="Feste Spielregeln, Coding-Conventions, Infrastruktur-Hinweise..."
+                    className="w-full bg-[#141413] border border-white/[0.08] focus:border-[#d97757]/55 focus:outline-none rounded-lg p-2.5 text-[12px] font-mono text-[#dcd9d0] leading-relaxed"
+                  />
+                </div>
+
+                {/* MEMORY.md */}
+                <div className="rounded-xl bg-[#1b1a18] border border-white/[0.08] p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#f2f0ea]">
+                      <BookOpen className="w-3.5 h-3.5 text-[#6bb88b]" />
+                      MEMORY.md
+                    </span>
+                    <button
+                      type="button"
+                      disabled={
+                        savingContext === 'memory' || memoryDraft === contextFiles?.memory
+                      }
+                      onClick={() => void handleSaveContextFile('memory')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#2a2925] hover:bg-[#35342f] disabled:opacity-40 text-[11px] text-[#eceae4] cursor-pointer"
+                    >
+                      <Save className="w-3 h-3" />
+                      Speichern
+                    </button>
+                  </div>
+                  <textarea
+                    rows={5}
+                    value={memoryDraft}
+                    onChange={(e) => setMemoryDraft(e.target.value)}
+                    placeholder="Lebendes Projektwissen – wird auch automatisch vom Koordinator gepflegt..."
+                    className="w-full bg-[#141413] border border-white/[0.08] focus:border-[#d97757]/55 focus:outline-none rounded-lg p-2.5 text-[12px] font-mono text-[#dcd9d0] leading-relaxed"
+                  />
+                </div>
+              </div>
+
               {/* Targets List */}
               <div className="space-y-2.5">
                 <h3 className="text-[11.5px] font-semibold uppercase tracking-wider text-[#7c7870]">
