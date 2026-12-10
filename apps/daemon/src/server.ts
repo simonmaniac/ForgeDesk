@@ -7,6 +7,7 @@ import { loadConfig, type DaemonConfig } from './config.js';
 import { CostTracker } from './costs/tracker.js';
 import { openDatabase, type DatabaseHandle } from './db/index.js';
 import { ClaudeAgentAdapter } from './engines/claude.js';
+import { ModelCatalogService } from './engines/model-catalog.js';
 import { EngineRegistry } from './engines/registry.js';
 import type { AgentEngineAdapter } from './engines/types.js';
 import { EventBus } from './orchestrator/event-bus.js';
@@ -23,6 +24,7 @@ export interface DaemonServerContext {
   settingsService: SettingsService;
   costTracker: CostTracker;
   engineRegistry: EngineRegistry;
+  modelCatalog: ModelCatalogService;
   eventBus: EventBus;
   projectService: ProjectService;
   threadManager: ThreadManager;
@@ -45,6 +47,7 @@ export async function createDaemonServer(
   const costTracker = new CostTracker(dbHandle.db, settingsService);
   const eventBus = new EventBus();
   const engineRegistry = new EngineRegistry();
+  const modelCatalog = new ModelCatalogService(keyStore);
 
   if (options?.adapters && options.adapters.length > 0) {
     for (const adapter of options.adapters) {
@@ -79,6 +82,7 @@ export async function createDaemonServer(
     costTracker,
     settingsService,
     engineRegistry,
+    modelCatalog,
     eventBus,
   });
   registerWebSocketRoutes(app, eventBus);
@@ -97,6 +101,7 @@ export async function createDaemonServer(
     settingsService,
     costTracker,
     engineRegistry,
+    modelCatalog,
     eventBus,
     projectService,
     threadManager,

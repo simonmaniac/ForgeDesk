@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS projects (
   icon TEXT NOT NULL DEFAULT 'folder',
   pinned INTEGER NOT NULL DEFAULT 0,
   default_engine TEXT NOT NULL DEFAULT 'claude',
-  default_model TEXT NOT NULL DEFAULT 'claude-sonnet-4-6',
+  default_model TEXT NOT NULL DEFAULT 'sonnet',
   permission_profile TEXT NOT NULL DEFAULT 'confirm_destructive',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS threads (
   workspace_mode TEXT NOT NULL DEFAULT 'direct_folder',
   working_directory TEXT,
   engine TEXT NOT NULL DEFAULT 'claude',
-  model TEXT NOT NULL DEFAULT 'claude-sonnet-4-6',
+  model TEXT NOT NULL DEFAULT 'sonnet',
   external_session_id TEXT,
   branch_name TEXT,
   worktree_path TEXT,

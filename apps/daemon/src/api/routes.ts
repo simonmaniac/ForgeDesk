@@ -1,15 +1,16 @@
 import type { FastifyInstance } from 'fastify';
 import {
-  CLAUDE_MODELS,
   createProjectSchema,
   createTargetSchema,
   createThreadSchema,
   steerThreadSchema,
+  testKeySchema,
   updateProjectSchema,
   updateSettingsSchema,
   validatePathSchema,
 } from '@forgedesk/shared';
 import type { CostTracker } from '../costs/tracker.js';
+import type { ModelCatalogService } from '../engines/model-catalog.js';
 import type { EngineRegistry } from '../engines/registry.js';
 import type { EventBus } from '../orchestrator/event-bus.js';
 import { inspectLocalPath, type ProjectService } from '../orchestrator/project-service.js';
@@ -22,12 +23,20 @@ export interface RouteDependencies {
   costTracker: CostTracker;
   settingsService: SettingsService;
   engineRegistry: EngineRegistry;
+  modelCatalog: ModelCatalogService;
   eventBus: EventBus;
 }
 
 export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies): void {
-  const { projectService, threadManager, costTracker, settingsService, engineRegistry, eventBus } =
-    deps;
+  const {
+    projectService,
+    threadManager,
+    costTracker,
+    settingsService,
+    engineRegistry,
+    modelCatalog,
+    eventBus,
+  } = deps;
 
   app.get('/api/health', async () => {
     const settings = settingsService.getStatus();
@@ -42,9 +51,12 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
     };
   });
 
-  app.get('/api/models', async () => {
+  app.get<{ Querystring: { refresh?: string } }>('/api/models', async (request) => {
+    const forceRefresh = request.query?.refresh === '1' || request.query?.refresh === 'true';
+    const { models, source } = await modelCatalog.getModels(forceRefresh);
     return {
-      models: CLAUDE_MODELS,
+      models,
+      source,
       engines: engineRegistry.list(),
     };
   });
@@ -62,11 +74,23 @@ export function registerApiRoutes(app: FastifyInstance, deps: RouteDependencies)
       });
     }
     const updated = settingsService.update(parsed.data);
+    if (parsed.data.anthropicApiKey !== undefined || parsed.data.clearAnthropicApiKey) {
+      modelCatalog.invalidateCache();
+    }
     eventBus.emit({
       type: 'usage:updated',
       payload: costTracker.getMonthlySummary(),
     });
     return updated;
+  });
+
+  app.post('/api/settings/test-key', async (request, reply) => {
+    const parsed = testKeySchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Ungültige Anfrage' });
+    }
+    const result = await modelCatalog.testAnthropicKey(parsed.data.apiKey);
+    return result;
   });
 
   app.get('/api/usage', async () => {

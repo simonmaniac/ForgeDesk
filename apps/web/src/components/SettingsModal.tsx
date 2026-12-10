@@ -1,5 +1,14 @@
 import { useState, type FormEvent } from 'react';
-import { CheckCircle2, KeyRound, ShieldCheck, Trash2, X } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  KeyRound,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   PERMISSION_PROFILES,
   type ModelDefinition,
@@ -12,11 +21,20 @@ import { PERMISSION_PROFILE_META } from './format';
 interface SettingsModalProps {
   settings: SettingsStatusDto;
   models: ModelDefinition[];
+  modelsSource: 'live' | 'fallback';
   onClose: () => void;
   onUpdated: (next: SettingsStatusDto) => void;
+  onModelsLoaded: (models: ModelDefinition[], source: 'live' | 'fallback') => void;
 }
 
-export function SettingsModal({ settings, models, onClose, onUpdated }: SettingsModalProps) {
+export function SettingsModal({
+  settings,
+  models,
+  modelsSource,
+  onClose,
+  onUpdated,
+  onModelsLoaded,
+}: SettingsModalProps) {
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [monthlyBudget, setMonthlyBudget] = useState(String(settings.monthlyBudgetUsd));
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel);
@@ -24,8 +42,30 @@ export function SettingsModal({ settings, models, onClose, onUpdated }: Settings
     settings.defaultPermissionProfile,
   );
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const handleTestKey = async (overrideKey?: string) => {
+    setTesting(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await api.testApiKey(overrideKey ?? (apiKeyInput.trim() || undefined));
+      if (res.ok) {
+        onModelsLoaded(res.models, 'live');
+        setFeedback(res.message);
+      } else {
+        setError(res.message);
+      }
+      return res.ok;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verbindungstest fehlgeschlagen.');
+      return false;
+    } finally {
+      setTesting(false);
+    }
+  };
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -40,15 +80,28 @@ export function SettingsModal({ settings, models, onClose, onUpdated }: Settings
     setFeedback(null);
 
     try {
+      const enteredKey = apiKeyInput.trim();
       const updated = await api.updateSettings({
-        anthropicApiKey: apiKeyInput.trim() || undefined,
+        anthropicApiKey: enteredKey || undefined,
         monthlyBudgetUsd: budgetNum,
         defaultModel,
         defaultPermissionProfile,
       });
       setApiKeyInput('');
       onUpdated(updated);
-      setFeedback('Einstellungen wurden lokal gespeichert.');
+
+      // Automatically verify connection & refresh live models whenever a key is configured
+      if (enteredKey || updated.anthropicKeyConfigured) {
+        const testRes = await api.testApiKey();
+        if (testRes.ok) {
+          onModelsLoaded(testRes.models, 'live');
+          setFeedback(`Gespeichert · ${testRes.message}`);
+        } else {
+          setError(`Einstellungen gespeichert, aber API-Key-Test fehlgeschlagen: ${testRes.message}`);
+        }
+      } else {
+        setFeedback('Einstellungen wurden lokal gespeichert.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Speichern fehlgeschlagen.');
     } finally {
@@ -59,9 +112,12 @@ export function SettingsModal({ settings, models, onClose, onUpdated }: Settings
   const handleClearKey = async () => {
     setSaving(true);
     setError(null);
+    setFeedback(null);
     try {
       const updated = await api.updateSettings({ clearAnthropicApiKey: true });
       onUpdated(updated);
+      const refreshed = await api.getModels(true);
+      onModelsLoaded(refreshed.models, refreshed.source);
       setFeedback('Gespeicherter API-Key wurde entfernt.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Entfernen fehlgeschlagen.');
@@ -69,6 +125,8 @@ export function SettingsModal({ settings, models, onClose, onUpdated }: Settings
       setSaving(false);
     }
   };
+
+  const hasModelOption = models.some((m) => m.id === defaultModel);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4">
@@ -91,14 +149,15 @@ export function SettingsModal({ settings, models, onClose, onUpdated }: Settings
 
         <form onSubmit={handleSave} className="p-5 space-y-4">
           {error && (
-            <div className="p-3 rounded-lg bg-[#d9655b]/12 border border-[#d9655b]/30 text-[12.5px] text-[#e88c84]">
-              {error}
+            <div className="p-3 rounded-lg bg-[#d9655b]/12 border border-[#d9655b]/30 text-[12.5px] text-[#e88c84] flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
           )}
           {feedback && (
-            <div className="p-3 rounded-lg bg-[#5ea87d]/12 border border-[#5ea87d]/30 text-[12.5px] text-[#7cc89c] flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              {feedback}
+            <div className="p-3 rounded-lg bg-[#5ea87d]/12 border border-[#5ea87d]/30 text-[12.5px] text-[#7cc89c] flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{feedback}</span>
             </div>
           )}
 
@@ -127,7 +186,7 @@ export function SettingsModal({ settings, models, onClose, onUpdated }: Settings
                   <button
                     type="button"
                     onClick={() => void handleClearKey()}
-                    disabled={saving}
+                    disabled={saving || testing}
                     className="inline-flex items-center gap-1 text-[#d9655b] hover:text-[#eb7f76] cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -137,18 +196,34 @@ export function SettingsModal({ settings, models, onClose, onUpdated }: Settings
               </div>
             )}
 
-            <input
-              type="password"
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder={
-                settings.anthropicKeyConfigured
-                  ? 'Neuen sk-ant-... Key eingeben zum Überschreiben'
-                  : 'sk-ant-api03-...'
-              }
-              autoComplete="off"
-              className="w-full bg-[#1b1a18] border border-white/[0.1] focus:border-[#d97757]/60 focus:outline-none rounded-lg px-3 py-2 text-[12.5px] font-mono text-[#eceae4] placeholder:text-[#66625b]"
-            />
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+                placeholder={
+                  settings.anthropicKeyConfigured
+                    ? 'Neuen sk-ant-... Key eingeben zum Überschreiben'
+                    : 'sk-ant-api03-...'
+                }
+                autoComplete="off"
+                className="flex-1 bg-[#1b1a18] border border-white/[0.1] focus:border-[#d97757]/60 focus:outline-none rounded-lg px-3 py-2 text-[12.5px] font-mono text-[#eceae4] placeholder:text-[#66625b]"
+              />
+              <button
+                type="button"
+                onClick={() => void handleTestKey()}
+                disabled={testing || saving || (!apiKeyInput.trim() && !settings.anthropicKeyConfigured)}
+                title="Prüft den Key kostenlos über /v1/models und lädt alle aktuellen Modelle live"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap px-3 py-2 rounded-lg bg-[#262522] hover:bg-[#31302c] disabled:opacity-40 text-[12px] font-medium text-[#eceae4] transition-colors cursor-pointer"
+              >
+                {testing ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                Key testen
+              </button>
+            </div>
 
             <div className="flex items-center gap-1.5 text-[11px] text-[#7c7870]">
               <ShieldCheck className="w-3.5 h-3.5 text-[#5ea87d] shrink-0" />
@@ -174,14 +249,24 @@ export function SettingsModal({ settings, models, onClose, onUpdated }: Settings
             </div>
 
             <div>
-              <label className="block text-[12px] font-medium text-[#d8d5ce] mb-1.5">
-                Standard-Modell
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-[12px] font-medium text-[#d8d5ce]">Standard-Modell</label>
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded ${
+                    modelsSource === 'live'
+                      ? 'bg-[#5ea87d]/14 text-[#74bc91]'
+                      : 'bg-white/[0.06] text-[#8a867e]'
+                  }`}
+                >
+                  {modelsSource === 'live' ? 'Live-API' : 'Standardliste'}
+                </span>
+              </div>
               <select
                 value={defaultModel}
                 onChange={(e) => setDefaultModel(e.target.value)}
                 className="w-full bg-[#141413] border border-white/[0.1] focus:border-[#d97757]/60 focus:outline-none rounded-lg px-2.5 py-2 text-[12.5px] text-[#eceae4]"
               >
+                {!hasModelOption && <option value={defaultModel}>{defaultModel}</option>}
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
@@ -218,10 +303,10 @@ export function SettingsModal({ settings, models, onClose, onUpdated }: Settings
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || testing}
               className="px-4 py-2 rounded-lg bg-[#d97757] hover:bg-[#e48667] disabled:opacity-50 text-[#141413] text-[12.5px] font-semibold transition-colors cursor-pointer"
             >
-              {saving ? 'Speichere…' : 'Einstellungen speichern'}
+              {saving ? 'Speichere & prüfe…' : 'Speichern & prüfen'}
             </button>
           </div>
         </form>

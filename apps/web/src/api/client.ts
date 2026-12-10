@@ -7,6 +7,7 @@ import type {
   ProjectTargetDto,
   SettingsStatusDto,
   SteerThreadInput,
+  TestKeyResultDto,
   ThreadDto,
   ThreadEventDto,
   UpdateProjectInput,
@@ -47,12 +48,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getModels: () => request<{ models: ModelDefinition[] }>('/api/models'),
+  getModels: (refresh = false) =>
+    request<{ models: ModelDefinition[]; source: 'live' | 'fallback' }>(
+      refresh ? '/api/models?refresh=1' : '/api/models',
+    ),
   getSettings: () => request<SettingsStatusDto>('/api/settings'),
   updateSettings: (input: UpdateSettingsInput) =>
     request<SettingsStatusDto>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(input),
+    }),
+  testApiKey: (apiKey?: string) =>
+    request<TestKeyResultDto>('/api/settings/test-key', {
+      method: 'POST',
+      body: JSON.stringify(apiKey ? { apiKey } : {}),
     }),
   getUsage: () => request<UsageSummaryDto>('/api/usage'),
   validatePath: (path: string) =>

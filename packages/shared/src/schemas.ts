@@ -59,6 +59,17 @@ export const validatePathSchema = z.object({
   path: z.string().trim().min(1),
 });
 
+export const testKeySchema = z.object({
+  apiKey: z.string().trim().optional(),
+});
+
+export interface TestKeyResultDto {
+  ok: boolean;
+  message: string;
+  modelCount: number;
+  models: import('./models.js').ModelDefinition[];
+}
+
 export type CreateProjectInput = z.infer<typeof createProjectSchema>;
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
 export type CreateTargetInput = z.infer<typeof createTargetSchema>;

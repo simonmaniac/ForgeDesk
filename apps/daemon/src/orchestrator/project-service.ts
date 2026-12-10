@@ -184,7 +184,7 @@ export class ProjectService {
         icon: input.icon ?? 'folder',
         pinned: input.pinned ?? false,
         defaultEngine: input.defaultEngine ?? 'claude',
-        defaultModel: input.defaultModel ?? 'claude-sonnet-4-6',
+        defaultModel: input.defaultModel ?? 'sonnet',
         permissionProfile: input.permissionProfile ?? 'confirm_destructive',
         createdAt: now,
         updatedAt: now,

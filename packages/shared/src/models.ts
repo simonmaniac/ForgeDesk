@@ -41,7 +41,10 @@ export interface ModelDefinition {
   provider: 'anthropic';
   engine: EngineId;
   description: string;
-  /** USD per 1M tokens */
+  source?: 'live' | 'fallback';
+  lifecycle?: 'active' | 'deprecated' | 'retired';
+  createdAt?: string;
+  /** USD per 1M tokens (estimated fallback when SDK doesn't return costUSD) */
   inputPerMillion: number;
   /** USD per 1M tokens */
   outputPerMillion: number;
@@ -53,44 +56,96 @@ export interface ModelDefinition {
 
 export const CLAUDE_MODELS: ModelDefinition[] = [
   {
-    id: 'claude-sonnet-4-6',
-    label: 'Claude Sonnet 4.6',
+    id: 'sonnet',
+    label: 'Claude Sonnet (Aktuellster Alias)',
     provider: 'anthropic',
     engine: 'claude',
-    description: 'Schnell & stark für alltägliche Coding- und Repo-Aufgaben',
+    description: 'Verwendet automatisch das aktuellste Sonnet-Modell im Claude Agent SDK',
+    source: 'fallback',
     inputPerMillion: 3.0,
     outputPerMillion: 15.0,
     cacheReadPerMillion: 0.3,
     cacheWritePerMillion: 3.75,
   },
   {
-    id: 'claude-opus-4-6',
-    label: 'Claude Opus 4.6',
+    id: 'opus',
+    label: 'Claude Opus (Aktuellster Alias)',
     provider: 'anthropic',
     engine: 'claude',
-    description: 'Maximale Tiefe für Architektur, komplexe Refactors & Debugging',
+    description: 'Verwendet automatisch das aktuellste Opus-Modell für maximale Tiefe',
+    source: 'fallback',
     inputPerMillion: 5.0,
     outputPerMillion: 25.0,
     cacheReadPerMillion: 0.5,
     cacheWritePerMillion: 6.25,
   },
   {
-    id: 'claude-haiku-4-5-20251001',
-    label: 'Claude Haiku 4.5',
+    id: 'haiku',
+    label: 'Claude Haiku (Aktuellster Alias)',
     provider: 'anthropic',
     engine: 'claude',
-    description: 'Sehr schnell & günstig für Recherche, Checks & kleine Edits',
+    description: 'Verwendet automatisch das aktuellste Haiku-Modell für schnelle, günstige Aufgaben',
+    source: 'fallback',
     inputPerMillion: 1.0,
     outputPerMillion: 5.0,
     cacheReadPerMillion: 0.1,
     cacheWritePerMillion: 1.25,
   },
   {
-    id: 'claude-sonnet-4-5-20250929',
-    label: 'Claude Sonnet 4.5',
+    id: 'claude-sonnet-5-5',
+    label: 'Claude Sonnet 5.5',
     provider: 'anthropic',
     engine: 'claude',
-    description: 'Bewährtes Sonnet-Modell der 4.5-Generation',
+    description: 'Sonnet 5.5 · Starke Coding-Performance',
+    source: 'fallback',
+    inputPerMillion: 3.0,
+    outputPerMillion: 15.0,
+    cacheReadPerMillion: 0.3,
+    cacheWritePerMillion: 3.75,
+  },
+  {
+    id: 'claude-opus-5-5',
+    label: 'Claude Opus 5.5',
+    provider: 'anthropic',
+    engine: 'claude',
+    description: 'Opus 5.5 · Maximale Tiefe für Architektur & komplexe Refactors',
+    source: 'fallback',
+    inputPerMillion: 5.0,
+    outputPerMillion: 25.0,
+    cacheReadPerMillion: 0.5,
+    cacheWritePerMillion: 6.25,
+  },
+  {
+    id: 'claude-haiku-5-5',
+    label: 'Claude Haiku 5.5',
+    provider: 'anthropic',
+    engine: 'claude',
+    description: 'Haiku 5.5 · Schnell & sparsam',
+    source: 'fallback',
+    inputPerMillion: 1.0,
+    outputPerMillion: 5.0,
+    cacheReadPerMillion: 0.1,
+    cacheWritePerMillion: 1.25,
+  },
+  {
+    id: 'claude-opus-4-8',
+    label: 'Claude Opus 4.8',
+    provider: 'anthropic',
+    engine: 'claude',
+    description: 'Opus 4.8',
+    source: 'fallback',
+    inputPerMillion: 5.0,
+    outputPerMillion: 25.0,
+    cacheReadPerMillion: 0.5,
+    cacheWritePerMillion: 6.25,
+  },
+  {
+    id: 'claude-sonnet-4-6',
+    label: 'Claude Sonnet 4.6',
+    provider: 'anthropic',
+    engine: 'claude',
+    description: 'Sonnet 4.6',
+    source: 'fallback',
     inputPerMillion: 3.0,
     outputPerMillion: 15.0,
     cacheReadPerMillion: 0.3,
@@ -98,20 +153,50 @@ export const CLAUDE_MODELS: ModelDefinition[] = [
   },
 ];
 
-export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-6';
+export const DEFAULT_CLAUDE_MODEL = 'sonnet';
+
+export function inferPricingForModelId(modelId: string): Pick<
+  ModelDefinition,
+  'inputPerMillion' | 'outputPerMillion' | 'cacheReadPerMillion' | 'cacheWritePerMillion'
+> {
+  const lower = modelId.toLowerCase();
+  if (lower.includes('opus')) {
+    return {
+      inputPerMillion: 5.0,
+      outputPerMillion: 25.0,
+      cacheReadPerMillion: 0.5,
+      cacheWritePerMillion: 6.25,
+    };
+  }
+  if (lower.includes('haiku')) {
+    return {
+      inputPerMillion: 1.0,
+      outputPerMillion: 5.0,
+      cacheReadPerMillion: 0.1,
+      cacheWritePerMillion: 1.25,
+    };
+  }
+  return {
+    inputPerMillion: 3.0,
+    outputPerMillion: 15.0,
+    cacheReadPerMillion: 0.3,
+    cacheWritePerMillion: 3.75,
+  };
+}
 
 export function findModelDefinition(modelId: string): ModelDefinition {
   const exact = CLAUDE_MODELS.find((m) => m.id === modelId);
   if (exact) return exact;
 
-  const lower = modelId.toLowerCase();
-  if (lower.includes('opus')) {
-    return CLAUDE_MODELS.find((m) => m.id === 'claude-opus-4-6')!;
-  }
-  if (lower.includes('haiku')) {
-    return CLAUDE_MODELS.find((m) => m.id === 'claude-haiku-4-5-20251001')!;
-  }
-  return CLAUDE_MODELS[0]!;
+  const pricing = inferPricingForModelId(modelId);
+  return {
+    id: modelId,
+    label: modelId,
+    provider: 'anthropic',
+    engine: 'claude',
+    description: 'Anthropic Claude Modell',
+    ...pricing,
+  };
 }
 
 export function calculateTokenCostUsd(

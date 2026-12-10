@@ -19,6 +19,7 @@ import { ThreadInspector } from './components/ThreadInspector';
 export function App() {
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [models, setModels] = useState<ModelDefinition[]>([]);
+  const [modelsSource, setModelsSource] = useState<'live' | 'fallback'>('fallback');
   const [settings, setSettings] = useState<SettingsStatusDto | null>(null);
   const [usage, setUsage] = useState<UsageSummaryDto | null>(null);
 
@@ -49,6 +50,7 @@ export function App() {
         ]);
         setProjects(projRes.projects);
         setModels(modelRes.models);
+        setModelsSource(modelRes.source);
         setSettings(settingsRes);
         setUsage(usageRes);
         if (projRes.projects.length > 0) {
@@ -298,7 +300,7 @@ export function App() {
           mode={projectModal.mode}
           initialProject={projectModal.mode === 'edit' ? selectedProject : null}
           models={models}
-          defaultModel={settings?.defaultModel ?? 'claude-sonnet-4-6'}
+          defaultModel={settings?.defaultModel ?? 'sonnet'}
           defaultPermissionProfile={settings?.defaultPermissionProfile ?? 'confirm_destructive'}
           onClose={() => setProjectModal({ open: false, mode: 'create' })}
           onSaved={(saved) => {
@@ -312,10 +314,15 @@ export function App() {
         <SettingsModal
           settings={settings}
           models={models}
+          modelsSource={modelsSource}
           onClose={() => setSettingsOpen(false)}
           onUpdated={(next) => {
             setSettings(next);
             void api.getUsage().then(setUsage);
+          }}
+          onModelsLoaded={(nextModels, source) => {
+            setModels(nextModels);
+            setModelsSource(source);
           }}
         />
       )}
